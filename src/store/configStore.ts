@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Block, Segment, OhMyPoshConfig, ExportFormat, ExtraPrompt, ExtraPromptType, Tooltip } from '../types/ohmyposh';
+import { restoreTheme, serializeTheme } from './configStorage';
 
 // Generate unique IDs
 let idCounter = 0;
@@ -527,13 +528,17 @@ export const useConfigStore = create<ConfigState>()(
     }),
     {
       name: 'ohmyposh-config',
-      partialize: (state) => ({
+      partialize: (state) => serializeTheme({
         config: state.config,
         sourceConfig: state.sourceConfig,
         exportFormat: state.exportFormat,
         previewBackground: state.previewBackground,
         previewRenderer: state.previewRenderer,
         studioRuntimeEnabled: state.studioRuntimeEnabled,
+      }),
+      merge: (stored, current) => ({
+        ...current,
+        ...restoreTheme(stored as Partial<ConfigState> | string),
       }),
     }
   )

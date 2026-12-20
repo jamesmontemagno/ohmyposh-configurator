@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { NerdIcon } from '../NerdIcon';
+import { useConfigStore } from '../../store/configStore';
 import { useSavedConfigsStore } from '../../store/savedConfigsStore';
 
 interface SaveConfigDialogProps {
@@ -84,6 +85,7 @@ function SaveConfigDialogForm({ onClose, editingId, onSaveSuccess }: Omit<SaveCo
     try {
       if (isEditing && editingId) {
         await updateConfig(editingId, {
+          config: useConfigStore.getState().config,
           name: trimmedName,
           description: description.trim() || undefined,
           tags: tags.length > 0 ? tags : undefined,
