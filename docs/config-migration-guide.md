@@ -6,11 +6,16 @@ As of December 30, 2025, the Oh My Posh Configurator has updated its configurati
 
 ## Review Before Exporting
 
-When you import a configuration, the editor retains the parsed source and preserves unrecognized root, block, and segment fields when they can be represented. Legacy segment `properties` are migrated into `options`; editor-only IDs are excluded from exports.
+File, paste, Studio, and theme library imports use the same review rules. The editor keeps the parsed source separate from your edits and preserves unrecognized fields on the theme, blocks, segments, and tooltips. It removes editor IDs, not nested data fields named `id`.
 
-Use **Review changes** in the export bar to compare the imported configuration with the proposed output. The comparison ignores object-key order and formatting, but keeps array order significant. It identifies edits, editor defaults, and migrations separately. Changes made in the editor are exported as-is, and fields removed by the user are not restored from the original import.
+Choose **Review changes** in the export bar to see edits, defaults, and migrations separately. The comparison ignores formatting and object-key order, but keeps array order significant. Unset optional fields do not count as removals. Fields you deliberately delete stay deleted.
 
-Before copying or downloading, the configurator parses the proposed JSON, YAML, or TOML output and checks it against the current configuration. If the selected format cannot retain a value, the review lists its exact configuration path and asks whether to cancel or continue with the lossy export. For example, TOML cannot represent `null`, so a null value omitted by TOML serialization is reported before export.
+Legacy segment and tooltip `properties` merge into `options`, including nested settings. If both specify different values for the same key, `options` wins. Review lists the original `properties` path for each value that would be lost.
+
+The configurator parses the proposed JSON, YAML, or TOML output before you copy or download it. Gist and theme submissions always check JSON, regardless of the selected format.
+
+- **Lossy export:** Review lists the affected paths. For example, TOML omits `null` values, so `[1, null, 2]` in `var.items` reports `$.var.items[1]`, not the shifted `2`. Cancel to keep editing or explicitly continue with the reviewed output.
+- **Invalid export:** If the configurator cannot generate and read back a valid file, it blocks the export. For example, the TOML writer cannot encode mixed-type arrays such as `[1, "two"]`. Edit the listed arrays or switch to JSON or YAML.
 
 ## What Changed?
 
