@@ -10,6 +10,8 @@ File, paste, Studio, and theme library imports use the same review rules. The ed
 
 Choose **Review changes** in the export bar to see edits, defaults, and migrations separately. The comparison ignores formatting and object-key order, but keeps array order significant. Unset optional fields do not count as removals. Fields you deliberately delete stay deleted.
 
+The original import stays in this browser with your draft and saved **My Configs** copies. Reopening a saved theme or restoring a draft keeps the comparison, including warnings about converting TOML dates and times or YAML binary data to JSON. Theme exports and **My Configs** backups exclude the original import so they don't include values you deleted. Older saves and imported backups have no original to compare against, but the editor still checks the selected format for data loss.
+
 Legacy segment and tooltip `properties` merge into `options`, including nested settings. If both specify different values for the same key, `options` wins. Review lists the original `properties` path for each value that would be lost.
 
 The configurator parses the proposed JSON, YAML, or TOML output before you copy or download it. Gist and theme submissions always check JSON, regardless of the selected format.

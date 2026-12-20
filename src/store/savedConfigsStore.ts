@@ -25,6 +25,11 @@ function snapshot({ config, sourceConfig }: EditorSnapshot): EditorSnapshot {
   return cloneConfigValue({ config, sourceConfig }) as EditorSnapshot;
 }
 
+function sourceFor(config: OhMyPoshConfig) {
+  const editor = useConfigStore.getState();
+  return editor.config === config ? editor.sourceConfig : null;
+}
+
 function restoreEditor(saved: EditorSnapshot) {
   const { config, sourceConfig } = snapshot(saved);
   const editor = useConfigStore.getState();
@@ -172,14 +177,10 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
       }
     }
     
-    const editor = useConfigStore.getState();
     const updatedConfig: LocalSavedConfig = {
       ...configs[index],
       ...updates,
-      ...(updates.config && snapshot({
-        config: updates.config,
-        sourceConfig: updates.config === editor.config ? editor.sourceConfig : null,
-      })),
+      ...(updates.config && snapshot({ config: updates.config, sourceConfig: sourceFor(updates.config) })),
       updatedAt: new Date().toISOString(),
     };
     
@@ -187,15 +188,14 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
     updatedConfigs[index] = updatedConfig;
     
     await persistConfigs(updatedConfigs);
-    setState({ configs: updatedConfigs, hasUnsavedChanges: false });
-    
-    // Update snapshot to match saved config
-    if (updates.config) {
+    setState({ configs: updatedConfigs });
+
+    // Renaming a saved theme must not discard a pending draft of the active import.
+    if (updates.config && id === getState().lastLoadedId) {
+      setState({ hasUnsavedChanges: false });
       lastConfigSnapshot = JSON.stringify(updates.config);
+      await getState().clearDraft();
     }
-    
-    // Clear draft after explicit save
-    await getState().clearDraft();
   },
 
   deleteConfig: async (id) => {
@@ -282,7 +282,7 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
   },
 
   // Draft management
-  saveDraft: async (config, sourceConfig = useConfigStore.getState().sourceConfig) => {
+  saveDraft: async (config, sourceConfig = sourceFor(config)) => {
     const draftData: DraftData = {
       ...snapshot({ config, sourceConfig }),
       savedAt: new Date().toISOString(),

@@ -81,12 +81,15 @@ describe('local export review snapshots', () => {
   it('recovers the matching draft when only the comparison source changed', async () => {
     vi.useFakeTimers();
     const saved = useSavedConfigsStore.getState();
+    const other = await saved.saveConfig('Other');
+    saved.clearLastLoadedId();
     const unsubscribe = setupDraftAutoSave();
     try {
       editImportedTheme();
       const { config, sourceConfig } = useConfigStore.getState();
       useConfigStore.getState().setImportedConfig(config, { ...sourceConfig, version: 4 });
       const expected = review();
+      await saved.renameConfig(other!.id, 'Other theme');
       await vi.advanceTimersByTimeAsync(5000);
       useSavedConfigsStore.setState(useSavedConfigsStore.getInitialState());
       useConfigStore.getState().resetConfig();
@@ -99,6 +102,19 @@ describe('local export review snapshots', () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it('loads older saved themes as plain data without inheriting another import source', async () => {
+    const saved = useSavedConfigsStore.getState();
+    storage.set('ohmyposh-saved-configs', [{
+      id: 'legacy', name: 'Older theme', config: { blocks: [], var: { literal: '~date:2026-12-20' } },
+    }]);
+    editImportedTheme();
+    await saved.loadFromStorage();
+    saved.loadConfig('legacy');
+    expect(useConfigStore.getState().sourceConfig).toBeNull();
+    expect(useConfigStore.getState().config.var?.literal).toBe('~date:2026-12-20');
+    expect(review().losses).toEqual([]);
   });
 
   it.each([
