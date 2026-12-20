@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { NerdIcon } from '../NerdIcon';
 import { useConfigStore } from '../../store/configStore';
 import { useSavedConfigsStore } from '../../store/savedConfigsStore';
@@ -8,7 +8,11 @@ import { ImportDialog } from '../ImportDialog';
 import { ShareDialog } from '../ShareDialog';
 import { SaveConfigDialog } from '../SaveConfigDialog';
 import { ConfigCodePreview } from './ConfigCodePreview';
+import { ExportReviewDialog } from './ExportReviewDialog';
+import { reviewConfigExport } from '../../utils/configReview';
 import type { ExportFormat } from '../../types/ohmyposh';
+
+type ExportAction = 'copy' | 'download' | null;
 
 const formatOptions: { value: ExportFormat; label: string; iconName: string }[] = [
   { value: 'json', label: 'JSON', iconName: 'file-json' },
@@ -18,6 +22,7 @@ const formatOptions: { value: ExportFormat; label: string; iconName: string }[] 
 
 export function ExportBar() {
   const config = useConfigStore((state) => state.config);
+  const sourceConfig = useConfigStore((state) => state.sourceConfig);
   const exportFormat = useConfigStore((state) => state.exportFormat);
   const setExportFormat = useConfigStore((state) => state.setExportFormat);
   const { hasUnsavedChanges, lastLoadedId, configs, updateConfig } = useSavedConfigsStore();
@@ -26,6 +31,8 @@ export function ExportBar() {
   const [showCode, setShowCode] = useState(false);
   const [showImportDialog, setShowImportDialog] = useState(false);
   const [showSaveDialog, setShowSaveDialog] = useState(false);
+  const [showReviewDialog, setShowReviewDialog] = useState(false);
+  const [pendingExport, setPendingExport] = useState<ExportAction>(null);
   const [importMethod, setImportMethod] = useState<'file' | 'paste'>('file');
   const [showImportDropdown, setShowImportDropdown] = useState(false);
   const importDropdownRef = useRef<HTMLDivElement>(null);
@@ -34,6 +41,10 @@ export function ExportBar() {
   const currentConfigName = lastLoadedId 
     ? configs.find(c => c.id === lastLoadedId)?.name 
     : null;
+  const exportReview = useMemo(
+    () => reviewConfigExport(sourceConfig, config, exportFormat),
+    [sourceConfig, config, exportFormat]
+  );
 
   // Quick save function for keyboard shortcut
   const handleQuickSave = useCallback(async () => {
@@ -76,15 +87,33 @@ export function ExportBar() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleCopy = async () => {
+  const performExport = async (action: Exclude<ExportAction, null>) => {
+    if (action === 'download') {
+      downloadConfig(config, exportFormat, currentConfigName || undefined);
+      return;
+    }
+
     const content = exportConfig(config, exportFormat);
     await copyToClipboard(content);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleDownload = () => {
-    downloadConfig(config, exportFormat, currentConfigName || undefined);
+  const requestExport = (action: Exclude<ExportAction, null>) => {
+    if (exportReview.losses.length > 0) {
+      setPendingExport(action);
+      setShowReviewDialog(true);
+      return;
+    }
+    void performExport(action);
+  };
+
+  const confirmExport = () => {
+    if (pendingExport) {
+      void performExport(pendingExport);
+      setPendingExport(null);
+    }
+    setShowReviewDialog(false);
   };
 
   const handleImportOptionClick = (method: 'file' | 'paste') => {
@@ -127,6 +156,17 @@ export function ExportBar() {
               </button>
             ))}
           </div>
+          {(sourceConfig || exportReview.losses.length > 0) && (
+            <button
+              onClick={() => {
+                setPendingExport(null);
+                setShowReviewDialog(true);
+              }}
+              className="px-2 py-1 text-xs text-amber-300 hover:text-amber-200"
+            >
+              Review changes
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -178,7 +218,7 @@ export function ExportBar() {
           <ShareDialog />
 
           <button
-            onClick={handleCopy}
+            onClick={() => requestExport('copy')}
             className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 text-sm text-gray-300 hover:text-white bg-[#0f3460] rounded transition-colors"
             aria-label={copied ? 'Configuration copied' : 'Copy configuration'}
             title={copied ? 'Configuration copied' : 'Copy configuration'}
@@ -188,7 +228,7 @@ export function ExportBar() {
           </button>
 
           <button
-            onClick={handleDownload}
+            onClick={() => requestExport('download')}
             className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 text-sm text-white bg-[#e94560] hover:bg-[#d63850] rounded transition-colors"
             aria-label="Download configuration"
             title="Download configuration"
@@ -201,6 +241,20 @@ export function ExportBar() {
 
       {showCode && (
         <div className="border-t border-[#0f3460] max-h-64 overflow-auto">
+          {exportReview.losses.length > 0 && (
+            <div className="flex items-center justify-between gap-3 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
+              <span>{exportReview.losses.length} value(s) will be lost in this export.</span>
+              <button
+                onClick={() => {
+                  setPendingExport(null);
+                  setShowReviewDialog(true);
+                }}
+                className="font-medium underline"
+              >
+                Review paths
+              </button>
+            </div>
+          )}
           <ConfigCodePreview content={configContent} format={exportFormat} />
         </div>
       )}
@@ -212,6 +266,18 @@ export function ExportBar() {
           initialMethod={importMethod}
         />
       )}
+
+      <ExportReviewDialog
+        isOpen={showReviewDialog}
+        format={exportFormat}
+        review={exportReview}
+        pendingAction={pendingExport}
+        onClose={() => {
+          setShowReviewDialog(false);
+          setPendingExport(null);
+        }}
+        onConfirm={confirmExport}
+      />
 
       {/* Save Config Dialog */}
       <SaveConfigDialog

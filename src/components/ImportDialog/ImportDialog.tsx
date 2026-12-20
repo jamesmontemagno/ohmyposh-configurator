@@ -51,7 +51,7 @@ export function ImportDialog({ isOpen, onClose, initialMethod = 'file' }: Import
       clearLastLoadedId(); // No longer working on a saved config
       
       // Auto-detect and enable advanced features
-      const newlyEnabled = detectAndEnableFeatures(importedConfig);
+      const newlyEnabled = detectAndEnableFeatures(imported.config);
       setEnabledFeatures(newlyEnabled);
       
       setSuccess(true);

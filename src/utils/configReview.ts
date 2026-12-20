@@ -31,15 +31,11 @@ function collectDifferences(
   actual: unknown,
   path: string,
   differences: ConfigChange[],
-  kind: 'change' | 'loss'
+  mode: 'review' | 'loss'
 ): void {
   if (expected instanceof Date || actual instanceof Date) {
     if (expected instanceof Date && actual instanceof Date && expected.getTime() === actual.getTime()) return;
-    if (kind === 'change') {
-      differences.push({ path, kind: 'edited' });
-    } else {
-      differences.push({ path, kind: 'edited' });
-    }
+    differences.push({ path, kind: 'edited' });
     return;
   }
 
@@ -50,11 +46,11 @@ function collectDifferences(
       const actualHasKey = Object.hasOwn(actual, key);
       const nextPath = childPath(path, key);
       if (!expectedHasKey) {
-        if (kind === 'change') differences.push({ path: nextPath, kind: 'added' });
+        if (mode === 'review') differences.push({ path: nextPath, kind: 'added' });
       } else if (!actualHasKey) {
-        differences.push({ path: nextPath, kind: kind === 'loss' ? 'removed' : 'removed' });
+        differences.push({ path: nextPath, kind: 'removed' });
       } else {
-        collectDifferences(expected[key], actual[key], nextPath, differences, kind);
+        collectDifferences(expected[key], actual[key], nextPath, differences, mode);
       }
     }
     return;
@@ -65,22 +61,33 @@ function collectDifferences(
     for (let index = 0; index < length; index += 1) {
       const nextPath = `${path}[${index}]`;
       if (index >= expected.length) {
-        if (kind === 'change') differences.push({ path: nextPath, kind: 'added' });
+        if (mode === 'review') differences.push({ path: nextPath, kind: 'added' });
       } else if (index >= actual.length) {
         differences.push({ path: nextPath, kind: 'removed' });
       } else {
-        collectDifferences(expected[index], actual[index], nextPath, differences, kind);
+        collectDifferences(expected[index], actual[index], nextPath, differences, mode);
       }
     }
     return;
   }
 
   if (!Object.is(expected, actual)) {
-    differences.push({
-      path,
-      kind: kind === 'loss' ? 'edited' : 'edited',
-    });
+    differences.push({ path, kind: 'edited' });
   }
+}
+
+function removeUndefined(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => item === undefined ? null : removeUndefined(item));
+  }
+  if (isRecord(value)) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, nestedValue]) => nestedValue !== undefined)
+        .map(([key, nestedValue]) => [key, removeUndefined(nestedValue)])
+    );
+  }
+  return value;
 }
 
 function getDefaults(source: Record<string, unknown>): string[] {
@@ -159,12 +166,16 @@ export function reviewConfigExport(
   const losses: ConfigChange[] = [];
 
   if (sourceConfig) {
-    const normalizedSource = cleanConfig(normalizeImportedConfig(sourceConfig));
-    collectDifferences(normalizedSource, cleanConfig(config), '$', changes, 'change');
+    try {
+      const normalizedSource = cleanConfig(normalizeImportedConfig(sourceConfig));
+      collectDifferences(normalizedSource, cleanConfig(config), '$', changes, 'review');
+    } catch {
+      changes.push({ path: '$', kind: 'edited' });
+    }
   }
 
   try {
-    const expected = cleanConfig(config);
+    const expected = removeUndefined(cleanConfig(config));
     const exported = parseExport(exportConfig(config, format), format);
     collectDifferences(expected, exported, '$', losses, 'loss');
   } catch {
