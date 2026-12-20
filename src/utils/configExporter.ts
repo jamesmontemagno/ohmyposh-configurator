@@ -204,8 +204,7 @@ export function exportConfig(config: OhMyPoshConfig, format: ExportFormat): stri
   }
 }
 
-export function downloadConfig(config: OhMyPoshConfig, format: ExportFormat, name?: string): void {
-  const content = exportConfig(config, format);
+export function downloadConfig(content: string, format: ExportFormat, name?: string): void {
   const blob = new Blob([content], { type: 'text/plain' });
   const url = URL.createObjectURL(blob);
   

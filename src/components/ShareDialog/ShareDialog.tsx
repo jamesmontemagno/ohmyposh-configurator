@@ -1,13 +1,15 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { NerdIcon } from '../NerdIcon';
 import { useConfigStore } from '../../store/configStore';
 import { useSavedConfigsStore } from '../../store/savedConfigsStore';
-import { exportConfig } from '../../utils/configExporter';
-import { reviewConfigExport } from '../../utils/configReview';
+import { useToastStore } from '../../store/toastStore';
+import { copyToClipboard } from '../../utils/configExporter';
+import { reviewConfigExport, type ConfigReview } from '../../utils/configReview';
 import { ExportReviewDialog } from '../ExportBar/ExportReviewDialog';
 import { getCategories, getIconsByCategory as getIconsByCategoryFromLib } from '../../constants/nerdFontIcons';
 
 type ShareMode = 'menu' | 'library' | 'gist';
+type ShareAction = 'gist' | 'issue';
 
 export function ShareDialog() {
   const [mode, setMode] = useState<ShareMode>('menu');
@@ -22,16 +24,10 @@ export function ShareDialog() {
   const [icon, setIcon] = useState('misc-star');
   const [isIconPickerOpen, setIsIconPickerOpen] = useState(false);
   const [openedSubmission, setOpenedSubmission] = useState(false);
-  const [showExportReview, setShowExportReview] = useState(false);
-  const [pendingShareAction, setPendingShareAction] = useState<'gist' | 'issue' | null>(null);
+  const [pendingShare, setPendingShare] = useState<{ action: ShareAction; review: ConfigReview } | null>(null);
   
-  const config = useConfigStore((state) => state.config);
-  const sourceConfig = useConfigStore((state) => state.sourceConfig);
   const { lastLoadedId, configs } = useSavedConfigsStore();
-  const exportReview = useMemo(
-    () => reviewConfigExport(sourceConfig, config, 'json'),
-    [sourceConfig, config]
-  );
+  const showToast = useToastStore((state) => state.showToast);
   
   // Get current config name if available
   const currentSavedConfig = lastLoadedId ? configs.find(c => c.id === lastLoadedId) : null;
@@ -66,20 +62,7 @@ export function ShareDialog() {
     setMode('library');
   };
 
-  const createGist = () => {
-    setShowDropdown(false);
-    
-    // Get the config as JSON
-    const configJson = exportConfig(config, 'json');
-    
-    // Copy to clipboard first
-    navigator.clipboard.writeText(configJson);
-    
-    // Show gist dialog with instructions
-    setMode('gist');
-  };
-
-  const handleOpenSubmissionIssue = () => {
+  const handleOpenSubmissionIssue = (configJson: string) => {
     const submissionBody = [
       '## Theme Details',
       '',
@@ -92,7 +75,7 @@ export function ShareDialog() {
       '## Configuration',
       '',
       '```json',
-      exportConfig(config, 'json'),
+      configJson,
       '```',
       '',
       '## License Confirmation',
@@ -114,23 +97,29 @@ export function ShareDialog() {
     setOpenedSubmission(true);
   };
 
-  const requestShareAction = (action: 'gist' | 'issue') => {
-    if (action === 'gist') setShowDropdown(false);
-    if (exportReview.losses.length > 0) {
-      setPendingShareAction(action);
-      setShowExportReview(true);
-      return;
+  const performShare = async (action: ShareAction, { content }: ConfigReview) => {
+    if (content === null) return;
+    try {
+      if (action === 'gist') {
+        await copyToClipboard(content);
+        setMode('gist');
+      } else {
+        handleOpenSubmissionIssue(content);
+      }
+    } catch {
+      showToast('Could not share the configuration.', 'error');
     }
-    if (action === 'gist') createGist();
-    else handleOpenSubmissionIssue();
   };
 
-  const confirmShareAction = () => {
-    const action = pendingShareAction;
-    setPendingShareAction(null);
-    setShowExportReview(false);
-    if (action === 'gist') createGist();
-    else if (action === 'issue') handleOpenSubmissionIssue();
+  const requestShareAction = (action: ShareAction) => {
+    setShowDropdown(false);
+    const { config, sourceConfig } = useConfigStore.getState();
+    const review = reviewConfigExport(sourceConfig, config, 'json');
+    if (review.content === null || review.losses.length > 0) {
+      setPendingShare({ action, review });
+      return;
+    }
+    void performShare(action, review);
   };
 
   const handleClose = () => {
@@ -436,17 +425,18 @@ export function ShareDialog() {
         </div>
       )}
 
-      <ExportReviewDialog
-        isOpen={showExportReview}
-        format="json"
-        review={exportReview}
-        pendingAction={pendingShareAction ? 'continue' : null}
-        onClose={() => {
-          setShowExportReview(false);
-          setPendingShareAction(null);
-        }}
-        onConfirm={confirmShareAction}
-      />
+      {pendingShare && (
+        <ExportReviewDialog
+          format="json"
+          review={pendingShare.review}
+          pendingAction="continue"
+          onClose={() => setPendingShare(null)}
+          onConfirm={() => {
+            void performShare(pendingShare.action, pendingShare.review);
+            setPendingShare(null);
+          }}
+        />
+      )}
     </>
   );
 }
