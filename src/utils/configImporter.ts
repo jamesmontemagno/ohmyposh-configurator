@@ -2,14 +2,11 @@ import * as yaml from 'js-yaml';
 import * as toml from '@iarna/toml';
 import type { OhMyPoshConfig, Segment, Tooltip } from '../types/ohmyposh';
 import { generateId } from '../store/configStore';
+import { cloneConfigValue, isConfigRecord } from './configValues';
 
 export interface ImportedConfig {
   config: OhMyPoshConfig;
   sourceConfig: Record<string, unknown>;
-}
-
-export function isConfigRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
 }
 
 function normalizeOptions(options: unknown, properties: unknown): unknown {
@@ -79,7 +76,8 @@ export function importParsedConfig(sourceConfig: unknown): ImportedConfig {
   } catch {
     throw new Error('Invalid configuration: values must be serializable in the editor');
   }
-  return { sourceConfig, config: normalizeImportedConfig(structuredClone(sourceConfig)) };
+  const editable = cloneConfigValue(sourceConfig) as Record<string, unknown>;
+  return { sourceConfig, config: normalizeImportedConfig(editable) };
 }
 
 /**

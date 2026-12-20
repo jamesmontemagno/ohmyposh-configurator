@@ -1,6 +1,7 @@
 import type { ExportFormat, OhMyPoshConfig } from '../types/ohmyposh';
 import { cleanConfig, exportConfig } from './configExporter';
-import { isConfigRecord as isRecord, normalizeImportedConfig, parseConfigContent } from './configImporter';
+import { normalizeImportedConfig, parseConfigContent } from './configImporter';
+import { cloneConfigValue, isConfigRecord as isRecord } from './configValues';
 
 export type ConfigChangeKind = 'edited' | 'added' | 'removed';
 
@@ -28,10 +29,12 @@ function collectDifferences(
   mode: 'review' | 'loss' | 'toml'
 ): void {
   if (expected instanceof Date || actual instanceof Date) {
-    if (expected instanceof Date && actual instanceof Date && expected.getTime() === actual.getTime()) return;
+    if (expected instanceof Date && actual instanceof Date && expected.toISOString() === actual.toISOString()) return;
     differences.push({ path, kind: 'edited' });
     return;
   }
+  if (expected instanceof Uint8Array && actual instanceof Uint8Array
+    && expected.length === actual.length && expected.every((byte, index) => byte === actual[index])) return;
 
   if (isRecord(expected) && isRecord(actual)) {
     const keys = new Set([...Object.keys(expected), ...Object.keys(actual)]);
@@ -75,20 +78,6 @@ function collectDifferences(
   if (!Object.is(expected, actual)) {
     differences.push({ path, kind: 'edited' });
   }
-}
-
-function removeUndefined(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => item === undefined ? null : removeUndefined(item));
-  }
-  if (isRecord(value)) {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([, nestedValue]) => nestedValue !== undefined)
-        .map(([key, nestedValue]) => [key, removeUndefined(nestedValue)])
-    );
-  }
-  return value;
 }
 
 function reviewImport(
@@ -173,11 +162,11 @@ export function reviewConfigExport(
   let expected: unknown;
 
   try {
-    expected = removeUndefined(cleanConfig(config));
+    expected = cloneConfigValue(cleanConfig(config));
     if (sourceConfig) {
       const normalizedSource = cleanConfig(normalizeImportedConfig(sourceConfig, () => ''));
       effects = reviewImport(sourceConfig, normalizedSource, losses);
-      collectDifferences(removeUndefined(normalizedSource), expected, '$', changes, 'review');
+      collectDifferences(cloneConfigValue(normalizedSource), expected, '$', changes, 'review');
     }
     const content = exportConfig(config, format);
     const exported = parseConfigContent(content, format);

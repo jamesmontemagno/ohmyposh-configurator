@@ -1,6 +1,7 @@
 import yaml from 'js-yaml';
 import TOML from '@iarna/toml';
 import type { OhMyPoshConfig, Block, Segment, ExportFormat, Tooltip } from '../types/ohmyposh';
+import { cloneConfigValue } from './configValues';
 
 // Type for cleaned segment (without internal id)
 type CleanedSegment = Omit<Segment, 'id'>;
@@ -26,21 +27,6 @@ const ROOT_FIELDS = new Set([
   'error_line', 'secondary_prompt', 'debug_prompt', 'palette', 'palettes', 'cycle', 'var',
   'maps', 'upgrade', 'iterm_features', 'extends',
 ]);
-
-function cloneConfigValue(value: unknown, omitNulls = false): unknown {
-  if (Array.isArray(value)) {
-    const items = omitNulls ? value.filter(item => item != null) : value;
-    return items.map(item => cloneConfigValue(item, omitNulls));
-  }
-  if (value && typeof value === 'object' && !(value instanceof Date)) {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([, item]) => !omitNulls || item != null)
-        .map(([key, item]) => [key, cloneConfigValue(item, omitNulls)])
-    );
-  }
-  return value;
-}
 
 // Remove internal IDs before export
 function cleanSegment(segment: Segment): CleanedSegment {

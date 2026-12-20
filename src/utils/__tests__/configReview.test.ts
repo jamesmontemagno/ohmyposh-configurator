@@ -219,10 +219,25 @@ describe('reviewConfigExport', () => {
     }
   });
 
-  it('preserves native timestamp values in TOML and flags conversion to JSON strings', () => {
-    const { config, sourceConfig } = importConfigWithSource('blocks = []\ndate = 2026-01-01T00:00:00Z', 'toml');
-    expect(reviewConfigExport(sourceConfig, config, 'toml').losses).toEqual([]);
-    expect(reviewConfigExport(sourceConfig, config, 'json').losses).toEqual(['$.date']);
+  it.each(['2026-01-01T00:00:00Z', '2026-01-01', '12:30:45', '2026-01-01T12:30:45'])(
+    'preserves the TOML date or time type of %s and flags conversion to a JSON string', (value) => {
+      const { config, sourceConfig } = importConfigWithSource(`blocks = []\ndate = ${value}`, 'toml');
+      const review = reviewConfigExport(sourceConfig, config, 'toml');
+      expect(review.losses).toEqual([]);
+      expect(review.changes).toEqual([]);
+      const date = toml.parse(review.content!).date as Date;
+      expect(date.toISOString()).toBe((sourceConfig.date as Date).toISOString());
+      expect(reviewConfigExport(sourceConfig, config, 'json').losses).toEqual(['$.date']);
+    }
+  );
+
+  it('preserves YAML binary extensions instead of silently treating them as objects', () => {
+    const { config, sourceConfig } = importConfigWithSource('blocks: []\nextra: !!binary SGVsbG8=', 'yaml');
+    const review = reviewConfigExport(sourceConfig, config, 'yaml');
+    expect(review.losses).toEqual([]);
+    expect(review.changes).toEqual([]);
+    expect(review.content).toContain('!!binary SGVsbG8=');
+    expect(reviewConfigExport(sourceConfig, config, 'json').losses).toEqual(['$.extra']);
   });
 
   it('does not restore unknown fields removed by the user', () => {
