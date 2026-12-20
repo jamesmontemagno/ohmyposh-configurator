@@ -2,10 +2,12 @@
 import { readFileSync } from 'node:fs';
 import * as yaml from 'js-yaml';
 import * as toml from '@iarna/toml';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exportConfig } from '../configExporter';
 import { importConfigWithSource } from '../configImporter';
+import { loadConfigWithSource } from '../configLoader';
 import { reviewConfigExport } from '../configReview';
+import { clearOfficialThemeCache, fetchOfficialTheme } from '../officialThemeLoader';
 import type { ExportFormat } from '../../types/ohmyposh';
 
 const formats: ExportFormat[] = ['json', 'yaml', 'toml'];
@@ -38,6 +40,62 @@ const theme = {
 };
 
 describe('reviewConfigExport', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearOfficialThemeCache();
+  });
+
+  it.each(['samples', 'community'] as const)('only reports the edited library color in %s', async (category) => {
+    const filename = category === 'samples' ? 'minimal.json' : 'gotham.json';
+    const text = readFileSync(`public/configs/${category}/${filename}`, 'utf8');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(text)));
+    const loaded = await loadConfigWithSource(category, filename);
+    expect(loaded).not.toBeNull();
+    const { config, sourceConfig } = loaded!;
+    const segment = config.blocks[0].segments[0];
+    for (const format of formats) {
+      expect(reviewConfigExport(sourceConfig, config, format).changes).toEqual([]);
+    }
+    segment.foreground = '#8264dc';
+    const restored = JSON.parse(JSON.stringify(config));
+    for (const format of formats) {
+      expect(reviewConfigExport(sourceConfig, restored, format).changes).toEqual([
+        { path: '$.blocks[0].segments[0].foreground', kind: 'edited' },
+      ]);
+    }
+  });
+
+  it('normalizes official YAML like pasted themes without editing the source', async () => {
+    const original = {
+      blocks: [{ segments: [{ type: 'path', properties: { style: 'folder' } }] }],
+      tooltips: [{ tips: ['git'], properties: { fetch_status: true } }],
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(yaml.dump(original))));
+    const loaded = await fetchOfficialTheme('legacy.omp.yaml');
+    expect(loaded?.sourceConfig).toEqual(original);
+    expect(loaded?.config.blocks[0].segments[0].options).toEqual({ style: 'folder' });
+    expect(loaded?.config.tooltips?.[0].options).toEqual({ fetch_status: true });
+    const review = reviewConfigExport(loaded!.sourceConfig, loaded!.config, 'json');
+    expect(review.changes).toEqual([]);
+    expect(review.migrations).toHaveLength(2);
+    expect(review.defaults).toContain('$.blocks[0].segments[0].style');
+  });
+
+  it('ignores absent optional fields, reordered keys and editor IDs but not nested data IDs', () => {
+    const { config, sourceConfig } = importConfigWithSource(JSON.stringify({
+      blocks: [{ segments: [{ type: 'text', options: { id: 'keep', value: 1 } }] }],
+    }), 'theme.json');
+    const segment = config.blocks[0].segments[0];
+    segment.id = 'new-id';
+    segment.options = { value: 1, id: 'keep' };
+    segment.background = undefined;
+    expect(reviewConfigExport(sourceConfig, config, 'yaml').changes).toEqual([]);
+    segment.options.id = 'different';
+    expect(reviewConfigExport(sourceConfig, config, 'json').changes).toEqual([
+      { path: '$.blocks[0].segments[0].options.id', kind: 'edited' },
+    ]);
+  });
+
   it.each(formats)('round-trips unknown and legacy fields through %s', (format) => {
     const imported = importConfigWithSource(sourceText(theme, format), `theme.${format}`);
     const output = parse(exportConfig(imported.config, format), format);

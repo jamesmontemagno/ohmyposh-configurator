@@ -1,8 +1,6 @@
-import * as yaml from 'js-yaml';
-import * as toml from '@iarna/toml';
 import type { ExportFormat, OhMyPoshConfig } from '../types/ohmyposh';
 import { cleanConfig, exportConfig } from './configExporter';
-import { normalizeImportedConfig } from './configImporter';
+import { isConfigRecord as isRecord, normalizeImportedConfig, parseConfigContent } from './configImporter';
 
 export type ConfigChangeKind = 'edited' | 'added' | 'removed';
 
@@ -16,10 +14,6 @@ export interface ConfigReview {
   defaults: string[];
   migrations: string[];
   losses: string[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
 }
 
 function childPath(path: string, key: string): string {
@@ -144,17 +138,6 @@ function getMigrations(source: Record<string, unknown>): string[] {
   return migrations;
 }
 
-function parseExport(content: string, format: ExportFormat): unknown {
-  switch (format) {
-    case 'yaml':
-      return yaml.load(content);
-    case 'toml':
-      return toml.parse(content);
-    default:
-      return JSON.parse(content);
-  }
-}
-
 export function reviewConfigExport(
   sourceConfig: Record<string, unknown> | null,
   config: OhMyPoshConfig,
@@ -165,18 +148,13 @@ export function reviewConfigExport(
   const migrations = sourceConfig ? getMigrations(sourceConfig) : [];
   const losses: ConfigChange[] = [];
 
-  if (sourceConfig) {
-    try {
-      const normalizedSource = cleanConfig(normalizeImportedConfig(sourceConfig));
-      collectDifferences(normalizedSource, cleanConfig(config), '$', changes, 'review');
-    } catch {
-      changes.push({ path: '$', kind: 'edited' });
-    }
-  }
-
   try {
     const expected = removeUndefined(cleanConfig(config));
-    const exported = parseExport(exportConfig(config, format), format);
+    if (sourceConfig) {
+      const normalizedSource = cleanConfig(normalizeImportedConfig(sourceConfig, () => ''));
+      collectDifferences(removeUndefined(normalizedSource), expected, '$', changes, 'review');
+    }
+    const exported = parseConfigContent(exportConfig(config, format), format);
     collectDifferences(expected, exported, '$', losses, 'loss');
   } catch {
     losses.push({ path: '$', kind: 'edited' });
