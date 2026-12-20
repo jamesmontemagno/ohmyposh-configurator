@@ -27,13 +27,16 @@ const ROOT_FIELDS = new Set([
   'maps', 'upgrade', 'iterm_features', 'extends',
 ]);
 
-function cloneConfigValue(value: unknown): unknown {
+function cloneConfigValue(value: unknown, omitNulls = false): unknown {
   if (Array.isArray(value)) {
-    return value.map(cloneConfigValue);
+    const items = omitNulls ? value.filter(item => item != null) : value;
+    return items.map(item => cloneConfigValue(item, omitNulls));
   }
   if (value && typeof value === 'object' && !(value instanceof Date)) {
     return Object.fromEntries(
-      Object.entries(value).map(([key, nestedValue]) => [key, cloneConfigValue(nestedValue)])
+      Object.entries(value)
+        .filter(([, item]) => !omitNulls || item != null)
+        .map(([key, item]) => [key, cloneConfigValue(item, omitNulls)])
     );
   }
   return value;
@@ -133,16 +136,16 @@ export function cleanConfig(config: OhMyPoshConfig): CleanedConfig {
   if (debug_prompt !== undefined) cleanedConfig.debug_prompt = debug_prompt;
 
   // Add theme customization
-  if (palette) cleanedConfig.palette = palette;
-  if (palettes) cleanedConfig.palettes = palettes;
-  if (cycle) cleanedConfig.cycle = cycle;
+  if (palette !== undefined) cleanedConfig.palette = palette;
+  if (palettes !== undefined) cleanedConfig.palettes = palettes;
+  if (cycle !== undefined) cleanedConfig.cycle = cycle;
 
   // Add variables and maps
-  if (configVar) cleanedConfig.var = configVar;
-  if (maps) cleanedConfig.maps = maps;
+  if (configVar !== undefined) cleanedConfig.var = configVar;
+  if (maps !== undefined) cleanedConfig.maps = maps;
 
   // Add advanced settings
-  if (upgrade) cleanedConfig.upgrade = upgrade;
+  if (upgrade !== undefined) cleanedConfig.upgrade = upgrade;
   if (iterm_features !== undefined) cleanedConfig.iterm_features = iterm_features;
   if (extendsConfig !== undefined) cleanedConfig.extends = extendsConfig;
 
@@ -184,12 +187,8 @@ export function exportToYaml(config: OhMyPoshConfig): string {
 }
 
 export function exportToToml(config: OhMyPoshConfig): string {
-  const cleanedConfig = cleanConfig(config);
-  // TOML doesn't support null values, so we need to remove them
-  const cleanedForToml = JSON.parse(JSON.stringify(cleanedConfig, (_, value) => 
-    value === null ? undefined : value
-  ));
-  return TOML.stringify(cleanedForToml as TOML.JsonMap);
+  // Drop nulls even in arrays of tables, without converting TOML dates to JSON strings.
+  return TOML.stringify(cloneConfigValue(cleanConfig(config), true) as TOML.JsonMap);
 }
 
 export function exportConfig(config: OhMyPoshConfig, format: ExportFormat): string {

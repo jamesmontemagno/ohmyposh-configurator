@@ -148,6 +148,83 @@ describe('reviewConfigExport', () => {
       .toContain('$.blocks[0].segments[0].options.future_null');
   });
 
+  it.each(formats)('merges legacy options and reports only conflicting source values in %s', (format) => {
+    const original = {
+      blocks: [{ segments: [{
+        type: 'git',
+        properties: { nested: { keep: 1, 'old.key': true }, equal: 'same' },
+        options: { nested: { added: 2, 'old.key': false }, equal: 'same' },
+      }] }],
+      tooltips: [{ tips: ['git'], properties: { names: ['old'] }, options: { names: ['new'] } }],
+    };
+    const { config, sourceConfig } = importConfigWithSource(sourceText(original, format), format);
+    const review = reviewConfigExport(sourceConfig, config, format);
+    expect(review.changes).toEqual([]);
+    expect(review.losses).toEqual([
+      '$.blocks[0].segments[0].properties.nested["old.key"]',
+      '$.tooltips[0].properties.names[0]',
+    ]);
+    expect(parse(review.content!, format)).toMatchObject({
+      blocks: [{ segments: [{ options: { nested: { keep: 1, added: 2, 'old.key': false } } }] }],
+      tooltips: [{ options: { names: ['new'] } }],
+    });
+    expect(sourceConfig).toEqual(original);
+  });
+
+  it('distinguishes missing fields from values replaced during normalization', () => {
+    const { config, sourceConfig } = importConfigWithSource(JSON.stringify({
+      blocks: [{ segments: null }, { segments: [{ type: 'text', style: '' }] }],
+      tooltips: null,
+      var: null,
+    }), 'theme.json');
+    const review = reviewConfigExport(sourceConfig, config, 'json');
+    expect(review.losses).toEqual(expect.arrayContaining([
+      '$.blocks[0].segments', '$.blocks[1].segments[0].style', '$.tooltips',
+    ]));
+    expect(review.defaults).not.toContain('$.blocks[0].segments');
+    expect(JSON.parse(review.content!)).toHaveProperty('var', null);
+  });
+
+  it('uses original array indexes for dropped TOML nulls, including arrays of tables', () => {
+    const { config, sourceConfig } = importConfigWithSource(JSON.stringify({
+      blocks: [],
+      values: [null, 1, null, 2.5],
+      items: [{ id: 1 }, null, { id: 2, nested: [true, null, false] }],
+    }), 'theme.json');
+    const review = reviewConfigExport(sourceConfig, config, 'toml');
+    expect(review.losses).toEqual([
+      '$.values[0]', '$.values[2]', '$.items[1]', '$.items[2].nested[1]',
+    ]);
+    expect(parse(review.content!, 'toml')).toMatchObject({
+      values: [1, 2.5], items: [{ id: 1 }, { id: 2, nested: [true, false] }],
+    });
+  });
+
+  it('blocks invalid TOML at the mixed arrays without preventing JSON or YAML export', () => {
+    const { config, sourceConfig } = importConfigWithSource(JSON.stringify({
+      blocks: [{ segments: [{ type: 'text', options: { 'mixed.items': ['a', 2] } }] }],
+      extra: [[1, 2.5], [true, {}]],
+    }), 'theme.json');
+    const review = reviewConfigExport(sourceConfig, config, 'toml');
+    expect(review.content).toBeNull();
+    expect(review.error).toMatch(/mixed/i);
+    expect(review.losses).toEqual(expect.arrayContaining([
+      '$.blocks[0].segments[0].options["mixed.items"]', '$.extra[1]',
+    ]));
+    expect(review.losses).toHaveLength(2);
+    for (const format of ['json', 'yaml'] as const) {
+      const valid = reviewConfigExport(sourceConfig, config, format);
+      expect(valid.content).toBe(exportConfig(config, format));
+      expect(valid.losses).toEqual([]);
+    }
+  });
+
+  it('preserves native timestamp values in TOML and flags conversion to JSON strings', () => {
+    const { config, sourceConfig } = importConfigWithSource('blocks = []\ndate = 2026-01-01T00:00:00Z', 'toml');
+    expect(reviewConfigExport(sourceConfig, config, 'toml').losses).toEqual([]);
+    expect(reviewConfigExport(sourceConfig, config, 'json').losses).toEqual(['$.date']);
+  });
+
   it('does not restore unknown fields removed by the user', () => {
     const imported = importConfigWithSource(JSON.stringify({
       future_theme_setting: true,

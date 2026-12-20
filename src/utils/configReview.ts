@@ -9,12 +9,12 @@ export interface ConfigChange {
   kind: ConfigChangeKind;
 }
 
-export interface ConfigReview {
+export type ConfigReview = {
   changes: ConfigChange[];
   defaults: string[];
   migrations: string[];
   losses: string[];
-}
+} & ({ content: string; error?: never } | { content: null; error: string });
 
 function childPath(path: string, key: string): string {
   return /^[A-Za-z_$][\w$]*$/.test(key) ? `${path}.${key}` : `${path}[${JSON.stringify(key)}]`;
@@ -25,7 +25,7 @@ function collectDifferences(
   actual: unknown,
   path: string,
   differences: ConfigChange[],
-  mode: 'review' | 'loss'
+  mode: 'review' | 'loss' | 'toml'
 ): void {
   if (expected instanceof Date || actual instanceof Date) {
     if (expected instanceof Date && actual instanceof Date && expected.getTime() === actual.getTime()) return;
@@ -51,16 +51,23 @@ function collectDifferences(
   }
 
   if (Array.isArray(expected) && Array.isArray(actual)) {
-    const length = Math.max(expected.length, actual.length);
+    const length = mode === 'review' ? Math.max(expected.length, actual.length) : expected.length;
+    let outputIndex = 0;
     for (let index = 0; index < length; index += 1) {
       const nextPath = `${path}[${index}]`;
+      // TOML omits null entries. Keep subsequent paths relative to the original array.
+      if (mode === 'toml' && expected[index] === null) {
+        differences.push({ path: nextPath, kind: 'removed' });
+        continue;
+      }
       if (index >= expected.length) {
-        if (mode === 'review') differences.push({ path: nextPath, kind: 'added' });
-      } else if (index >= actual.length) {
+        differences.push({ path: nextPath, kind: 'added' });
+      } else if (outputIndex >= actual.length) {
         differences.push({ path: nextPath, kind: 'removed' });
       } else {
-        collectDifferences(expected[index], actual[index], nextPath, differences, mode);
+        collectDifferences(expected[index], actual[outputIndex], nextPath, differences, mode);
       }
+      outputIndex++;
     }
     return;
   }
@@ -84,23 +91,41 @@ function removeUndefined(value: unknown): unknown {
   return value;
 }
 
-function getDefaults(source: Record<string, unknown>): string[] {
+function reviewImport(
+  source: Record<string, unknown>,
+  normalized: ReturnType<typeof cleanConfig>,
+  losses: ConfigChange[]
+) {
   const defaults: string[] = [];
-  if (!Object.hasOwn(source, '$schema')) defaults.push('$.$schema');
-  if (!Object.hasOwn(source, 'version')) defaults.push('$.version');
+  const migrations: string[] = [];
+  const checkField = (record: Record<string, unknown>, key: string, applied: unknown, path: string) => {
+    const field = childPath(path, key);
+    if (!Object.hasOwn(record, key)) defaults.push(field);
+    else collectDifferences(record[key], applied, field, losses, 'loss');
+  };
+  const checkSegment = (value: unknown, applied: unknown, path: string) => {
+    if (!isRecord(value) || !isRecord(applied)) return;
+    checkField(value, 'style', applied.style, path);
+    if (Object.hasOwn(value, 'properties')) {
+      migrations.push(`${path}.properties → ${path}.options`);
+      // Compare against the merge at import time, not later edits or deletions.
+      collectDifferences(value.properties, applied.options, `${path}.properties`, losses, 'loss');
+    }
+  };
 
+  checkField(source, '$schema', normalized.$schema, '$');
+  checkField(source, 'version', normalized.version, '$');
   if (Array.isArray(source.blocks)) {
     source.blocks.forEach((value, blockIndex) => {
       if (!isRecord(value)) return;
       const blockPath = `$.blocks[${blockIndex}]`;
-      if (!Object.hasOwn(value, 'type')) defaults.push(`${blockPath}.type`);
+      const block = normalized.blocks[blockIndex];
+      checkField(value, 'type', block.type, blockPath);
       if (!Array.isArray(value.segments)) {
-        defaults.push(`${blockPath}.segments`);
+        checkField(value, 'segments', block.segments, blockPath);
       } else {
         value.segments.forEach((segment, segmentIndex) => {
-          if (isRecord(segment) && !Object.hasOwn(segment, 'style')) {
-            defaults.push(`${blockPath}.segments[${segmentIndex}].style`);
-          }
+          checkSegment(segment, block.segments[segmentIndex], `${blockPath}.segments[${segmentIndex}]`);
         });
       }
     });
@@ -108,34 +133,33 @@ function getDefaults(source: Record<string, unknown>): string[] {
 
   if (Array.isArray(source.tooltips)) {
     source.tooltips.forEach((value, index) => {
-      if (!isRecord(value)) return;
-      if (!Object.hasOwn(value, 'type')) defaults.push(`$.tooltips[${index}].type`);
-      if (!Object.hasOwn(value, 'style')) defaults.push(`$.tooltips[${index}].style`);
-      if (!Object.hasOwn(value, 'tips')) defaults.push(`$.tooltips[${index}].tips`);
+      const tooltip = normalized.tooltips?.[index];
+      if (!isRecord(value) || !tooltip) return;
+      const path = `$.tooltips[${index}]`;
+      checkField(value, 'type', tooltip.type, path);
+      checkField(value, 'tips', tooltip.tips, path);
+      checkSegment(value, tooltip, path);
     });
+  } else if (source.tooltips === null) {
+    losses.push({ path: '$.tooltips', kind: 'removed' });
   }
 
-  return defaults;
+  return { defaults, migrations };
 }
 
-function getMigrations(source: Record<string, unknown>): string[] {
-  const migrations: string[] = [];
-  const inspect = (items: unknown, path: string) => {
-    if (!Array.isArray(items)) return;
-    items.forEach((value, index) => {
-      if (isRecord(value) && Object.hasOwn(value, 'properties')) {
-        migrations.push(`${path}[${index}].properties → ${path}[${index}].options`);
-      }
-    });
-  };
-
-  if (Array.isArray(source.blocks)) {
-    source.blocks.forEach((block, index) => {
-      if (isRecord(block)) inspect(block.segments, `$.blocks[${index}].segments`);
-    });
+// The TOML writer rejects mixed arrays without naming the offending field.
+function findMixedArrays(value: unknown, path: string, paths: string[]): void {
+  if (Array.isArray(value)) {
+    const types = new Set(value.filter(item => item != null).map(item =>
+      Array.isArray(item) ? 'array' : item instanceof Date ? 'date' : typeof item
+    ));
+    if (types.size > 1) paths.push(path);
+    value.forEach((item, index) => findMixedArrays(item, `${path}[${index}]`, paths));
+  } else if (isRecord(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      findMixedArrays(item, childPath(path, key), paths);
+    }
   }
-  inspect(source.tooltips, '$.tooltips');
-  return migrations;
 }
 
 export function reviewConfigExport(
@@ -144,26 +168,27 @@ export function reviewConfigExport(
   format: ExportFormat
 ): ConfigReview {
   const changes: ConfigChange[] = [];
-  const defaults = sourceConfig ? getDefaults(sourceConfig) : [];
-  const migrations = sourceConfig ? getMigrations(sourceConfig) : [];
+  let effects: { defaults: string[]; migrations: string[] } = { defaults: [], migrations: [] };
   const losses: ConfigChange[] = [];
+  let expected: unknown;
 
   try {
-    const expected = removeUndefined(cleanConfig(config));
+    expected = removeUndefined(cleanConfig(config));
     if (sourceConfig) {
       const normalizedSource = cleanConfig(normalizeImportedConfig(sourceConfig, () => ''));
+      effects = reviewImport(sourceConfig, normalizedSource, losses);
       collectDifferences(removeUndefined(normalizedSource), expected, '$', changes, 'review');
     }
-    const exported = parseConfigContent(exportConfig(config, format), format);
-    collectDifferences(expected, exported, '$', losses, 'loss');
+    const content = exportConfig(config, format);
+    const exported = parseConfigContent(content, format);
+    collectDifferences(expected, exported, '$', losses, format === 'toml' ? 'toml' : 'loss');
+    return { changes, ...effects, losses: [...new Set(losses.map(({ path }) => path))], content };
   } catch {
-    losses.push({ path: '$', kind: 'edited' });
+    const paths: string[] = [];
+    if (format === 'toml') findMixedArrays(expected, '$', paths);
+    const error = paths.length
+      ? 'The TOML exporter cannot write mixed-type arrays. Choose JSON or YAML, or edit the arrays.'
+      : `Could not generate valid ${format.toUpperCase()}. Check the configuration or choose another format.`;
+    return { changes, ...effects, losses: paths.length ? paths : ['$'], content: null, error };
   }
-
-  return {
-    changes,
-    defaults,
-    migrations,
-    losses: [...new Set(losses.map(({ path }) => path))],
-  };
 }
