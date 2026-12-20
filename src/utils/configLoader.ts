@@ -32,6 +32,21 @@ export type ConfigFile = Omit<OhMyPoshConfig, 'blocks'> & {
   }>;
 };
 
+export interface LoadedConfig {
+  config: OhMyPoshConfig;
+  sourceConfig: Record<string, unknown>;
+}
+
+function cloneConfigValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(cloneConfigValue);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, nestedValue]) => [key, cloneConfigValue(nestedValue)])
+    );
+  }
+  return value;
+}
+
 const BASE_PATH = import.meta.env.BASE_URL || '/';
 
 // Cache for manifests and config files
@@ -123,21 +138,32 @@ export async function loadConfig(
   category: 'samples' | 'community',
   filename: string
 ): Promise<OhMyPoshConfig | null> {
+  const loaded = await loadConfigWithSource(category, filename);
+  return loaded?.config ?? null;
+}
+
+export async function loadConfigWithSource(
+  category: 'samples' | 'community',
+  filename: string
+): Promise<LoadedConfig | null> {
   const configFile = await fetchConfigFile(category, filename);
   if (!configFile) return null;
 
   // Config file is now a pure Oh My Posh config, just add IDs
   return {
-    ...configFile,
-    blocks: configFile.blocks.map((block) => ({
-      ...block,
-      id: generateId(),
-      segments: block.segments.map((segment) => ({
-        ...segment,
+    sourceConfig: cloneConfigValue(configFile) as Record<string, unknown>,
+    config: {
+      ...configFile,
+      blocks: configFile.blocks.map((block) => ({
+        ...block,
         id: generateId(),
+        segments: block.segments.map((segment) => ({
+          ...segment,
+          id: generateId(),
+        })),
       })),
-    })),
-  } as OhMyPoshConfig;
+    } as OhMyPoshConfig,
+  };
 }
 
 /**

@@ -2,7 +2,7 @@ import { NerdIcon } from '../NerdIcon';
 import type { ExportFormat } from '../../types/ohmyposh';
 import type { ConfigReview } from '../../utils/configReview';
 
-type ExportAction = 'copy' | 'download' | null;
+type ExportAction = 'copy' | 'download' | 'continue' | null;
 
 interface ExportReviewDialogProps {
   isOpen: boolean;
@@ -37,7 +37,9 @@ export function ExportReviewDialog({
 }: ExportReviewDialogProps) {
   if (!isOpen) return null;
 
-  const actionText = pendingAction === 'copy' ? 'Copy' : 'Download';
+  const actionText = pendingAction === 'copy'
+    ? 'Copy'
+    : pendingAction === 'download' ? 'Download' : 'Continue';
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">

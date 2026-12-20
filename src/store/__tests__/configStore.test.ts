@@ -46,6 +46,17 @@ describe('configStore', () => {
       expect(state.config.blocks).toHaveLength(1);
       expect(state.config.blocks[0].id).toBe('test-block-1');
     });
+
+    it('keeps import source for review and clears it when another config is loaded', () => {
+      const config: OhMyPoshConfig = { blocks: [] };
+      const sourceConfig = { blocks: [], future_setting: true };
+
+      useConfigStore.getState().setImportedConfig(config, sourceConfig);
+      expect(useConfigStore.getState().sourceConfig).toEqual(sourceConfig);
+
+      useConfigStore.getState().setConfig(config);
+      expect(useConfigStore.getState().sourceConfig).toBeNull();
+    });
   });
 
   describe('resetConfig', () => {

@@ -100,9 +100,10 @@ export function importConfigWithSource(content: string, filename: string): Impor
   }
 
   // Validate and normalize the config
+  const sourceConfig = cloneConfigValue(parsedConfig) as Record<string, unknown>;
   return {
     config: normalizeConfig(parsedConfig as Record<string, unknown>),
-    sourceConfig: cloneConfigValue(parsedConfig) as Record<string, unknown>,
+    sourceConfig,
   };
 }
 
@@ -131,13 +132,10 @@ function normalizeConfig(config: Record<string, any>): OhMyPoshConfig {
       throw new Error('Invalid block in configuration');
     }
 
-    if (!Array.isArray(block.segments)) {
-      block.segments = [];
-    }
-
     // Add IDs to segments if missing
+    const blockSegments = Array.isArray(block.segments) ? block.segments : [];
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const normalizedSegments = block.segments.map((segment: any): Segment => {
+    const normalizedSegments = blockSegments.map((segment: any): Segment => {
       if (!segment || typeof segment !== 'object') {
         throw new Error('Invalid segment in configuration');
       }

@@ -22,14 +22,29 @@ export interface OfficialThemeManifest {
   themes: OfficialTheme[];
 }
 
+export interface LoadedOfficialTheme {
+  config: OhMyPoshConfig;
+  sourceConfig: Record<string, unknown>;
+}
+
 const BASE_PATH = import.meta.env.BASE_URL || '/';
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/main/themes';
 
 // Cache for manifest and theme configs
 let manifestCache: OfficialThemeManifest | null = null;
 let manifestPromise: Promise<OfficialThemeManifest> | null = null;
-const themeConfigCache = new Map<string, OhMyPoshConfig>();
-const themeConfigPromises = new Map<string, Promise<OhMyPoshConfig | null>>();
+const themeConfigCache = new Map<string, LoadedOfficialTheme>();
+const themeConfigPromises = new Map<string, Promise<LoadedOfficialTheme | null>>();
+
+function cloneConfigValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(cloneConfigValue);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, nestedValue]) => [key, cloneConfigValue(nestedValue)])
+    );
+  }
+  return value;
+}
 
 /**
  * Load the official themes manifest with caching
@@ -80,7 +95,7 @@ function parseConfigContent(content: string, filename: string): unknown {
 /**
  * Fetch an official theme config from GitHub and add runtime IDs
  */
-export async function fetchOfficialTheme(filename: string): Promise<OhMyPoshConfig | null> {
+export async function fetchOfficialTheme(filename: string): Promise<LoadedOfficialTheme | null> {
   // Check cache first
   if (themeConfigCache.has(filename)) {
     return themeConfigCache.get(filename)!;
@@ -100,6 +115,7 @@ export async function fetchOfficialTheme(filename: string): Promise<OhMyPoshConf
       
       const content = await response.text();
       const rawConfig = parseConfigContent(content, filename) as Record<string, unknown>;
+      const sourceConfig = cloneConfigValue(rawConfig) as Record<string, unknown>;
       
       // Add runtime IDs to blocks and segments
       const config: OhMyPoshConfig = {
@@ -125,9 +141,10 @@ export async function fetchOfficialTheme(filename: string): Promise<OhMyPoshConf
           : undefined,
       } as OhMyPoshConfig;
 
-      themeConfigCache.set(filename, config);
+      const loaded = { config, sourceConfig };
+      themeConfigCache.set(filename, loaded);
       themeConfigPromises.delete(filename);
-      return config;
+      return loaded;
     } catch (error) {
       console.error(`Error fetching official theme ${filename}:`, error);
       themeConfigPromises.delete(filename);

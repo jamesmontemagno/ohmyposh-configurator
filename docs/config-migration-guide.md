@@ -4,6 +4,14 @@
 
 As of December 30, 2025, the Oh My Posh Configurator has updated its configuration file structure to separate metadata from the actual Oh My Posh configuration. This guide will help you migrate your existing configurations to the new format.
 
+## Review Before Exporting
+
+When you import a configuration, the editor retains the parsed source and preserves unrecognized root, block, and segment fields when they can be represented. Legacy segment `properties` are migrated into `options`; editor-only IDs are excluded from exports.
+
+Use **Review changes** in the export bar to compare the imported configuration with the proposed output. The comparison ignores object-key order and formatting, but keeps array order significant. It identifies edits, editor defaults, and migrations separately. Changes made in the editor are exported as-is, and fields removed by the user are not restored from the original import.
+
+Before copying or downloading, the configurator parses the proposed JSON, YAML, or TOML output and checks it against the current configuration. If the selected format cannot retain a value, the review lists its exact configuration path and asks whether to cancel or continue with the lossy export. For example, TOML cannot represent `null`, so a null value omitted by TOML serialization is reported before export.
+
 ## What Changed?
 
 ### Before (Old Format)

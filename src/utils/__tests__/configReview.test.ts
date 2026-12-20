@@ -90,6 +90,41 @@ describe('reviewConfigExport', () => {
       .toContain('$.blocks[0].segments[0].options.future_null');
   });
 
+  it('does not restore unknown fields removed by the user', () => {
+    const imported = importConfigWithSource(JSON.stringify({
+      future_theme_setting: true,
+      blocks: [{
+        type: 'prompt',
+        segments: [{ type: 'text', extension_settings: { custom: true } }],
+      }],
+    }), 'theme.json');
+    const configWithoutRootField = Object.fromEntries(
+      Object.entries(imported.config).filter(([key]) => key !== 'future_theme_setting')
+    ) as typeof imported.config & Record<string, unknown>;
+    const config = {
+      ...configWithoutRootField,
+      blocks: configWithoutRootField.blocks.map((block) => ({
+        ...block,
+        segments: block.segments.map((value) => {
+          return Object.fromEntries(
+            Object.entries(value).filter(([key]) => key !== 'extension_settings')
+          ) as typeof value;
+        }),
+      })),
+    };
+    const review = reviewConfigExport(imported.sourceConfig, config, 'json');
+    const output = parse(exportConfig(config, 'json'), 'json');
+
+    expect(review.changes).toContainEqual({ path: '$.future_theme_setting', kind: 'removed' });
+    expect(review.changes).toContainEqual({
+      path: '$.blocks[0].segments[0].extension_settings',
+      kind: 'removed',
+    });
+    expect(output.future_theme_setting).toBeUndefined();
+    expect((output.blocks as Array<Record<string, unknown>>)[0].segments)
+      .toMatchObject([{ type: 'text' }]);
+  });
+
   it('reports reordered arrays as edits and preserves their semantic order', () => {
     const imported = importConfigWithSource(JSON.stringify({
       blocks: [{
@@ -116,6 +151,16 @@ describe('reviewConfigExport', () => {
     });
     expect((output.blocks as Array<Record<string, unknown>>)[0].segments)
       .toMatchObject([{ template: 'second' }, { template: 'first' }]);
+  });
+
+  it('reports editor defaults without mutating the parsed source', () => {
+    const imported = importConfigWithSource(JSON.stringify({
+      blocks: [{ type: 'prompt' }],
+    }), 'theme.json');
+    const review = reviewConfigExport(imported.sourceConfig, imported.config, 'json');
+
+    expect(review.defaults).toContain('$.blocks[0].segments');
+    expect(imported.sourceConfig.blocks).toEqual([{ type: 'prompt' }]);
   });
 
   it('preserves an existing sample theme without introducing semantic changes', () => {

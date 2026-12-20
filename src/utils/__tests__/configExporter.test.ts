@@ -132,6 +132,23 @@ describe('cleanConfig', () => {
     expect(cleaned.accent_color).toBe('#ff0000');
   });
 
+  it('should retain explicitly disabled global options', () => {
+    const config: OhMyPoshConfig = {
+      blocks: [],
+      enable_cursor_positioning: false,
+      shell_integration: false,
+      patch_pwsh_bleed: false,
+      async: false,
+    };
+
+    const cleaned = cleanConfig(config);
+
+    expect(cleaned.enable_cursor_positioning).toBe(false);
+    expect(cleaned.shell_integration).toBe(false);
+    expect(cleaned.patch_pwsh_bleed).toBe(false);
+    expect(cleaned.async).toBe(false);
+  });
+
   it('should include palette when set', () => {
     const config: OhMyPoshConfig = {
       blocks: [],

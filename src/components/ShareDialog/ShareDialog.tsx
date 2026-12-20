@@ -1,8 +1,10 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { NerdIcon } from '../NerdIcon';
 import { useConfigStore } from '../../store/configStore';
 import { useSavedConfigsStore } from '../../store/savedConfigsStore';
 import { exportConfig } from '../../utils/configExporter';
+import { reviewConfigExport } from '../../utils/configReview';
+import { ExportReviewDialog } from '../ExportBar/ExportReviewDialog';
 import { getCategories, getIconsByCategory as getIconsByCategoryFromLib } from '../../constants/nerdFontIcons';
 
 type ShareMode = 'menu' | 'library' | 'gist';
@@ -20,9 +22,16 @@ export function ShareDialog() {
   const [icon, setIcon] = useState('misc-star');
   const [isIconPickerOpen, setIsIconPickerOpen] = useState(false);
   const [openedSubmission, setOpenedSubmission] = useState(false);
+  const [showExportReview, setShowExportReview] = useState(false);
+  const [pendingShareAction, setPendingShareAction] = useState<'gist' | 'issue' | null>(null);
   
   const config = useConfigStore((state) => state.config);
+  const sourceConfig = useConfigStore((state) => state.sourceConfig);
   const { lastLoadedId, configs } = useSavedConfigsStore();
+  const exportReview = useMemo(
+    () => reviewConfigExport(sourceConfig, config, 'json'),
+    [sourceConfig, config]
+  );
   
   // Get current config name if available
   const currentSavedConfig = lastLoadedId ? configs.find(c => c.id === lastLoadedId) : null;
@@ -57,7 +66,7 @@ export function ShareDialog() {
     setMode('library');
   };
 
-  const handleCreateGist = () => {
+  const createGist = () => {
     setShowDropdown(false);
     
     // Get the config as JSON
@@ -105,6 +114,25 @@ export function ShareDialog() {
     setOpenedSubmission(true);
   };
 
+  const requestShareAction = (action: 'gist' | 'issue') => {
+    if (action === 'gist') setShowDropdown(false);
+    if (exportReview.losses.length > 0) {
+      setPendingShareAction(action);
+      setShowExportReview(true);
+      return;
+    }
+    if (action === 'gist') createGist();
+    else handleOpenSubmissionIssue();
+  };
+
+  const confirmShareAction = () => {
+    const action = pendingShareAction;
+    setPendingShareAction(null);
+    setShowExportReview(false);
+    if (action === 'gist') createGist();
+    else if (action === 'issue') handleOpenSubmissionIssue();
+  };
+
   const handleClose = () => {
     setMode('menu');
     setIsIconPickerOpen(false);
@@ -136,7 +164,7 @@ export function ShareDialog() {
               <span>Add to Theme Library</span>
             </button>
             <button
-              onClick={handleCreateGist}
+              onClick={() => requestShareAction('gist')}
               className="w-full flex items-center gap-2 px-4 py-2 text-sm text-gray-300 hover:bg-[#0f3460] hover:text-white transition-colors text-left"
             >
               <NerdIcon icon="vcs-github" size={16} />
@@ -312,7 +340,7 @@ export function ShareDialog() {
                   Cancel
                 </button>
                 <button
-                  onClick={handleOpenSubmissionIssue}
+                  onClick={() => requestShareAction('issue')}
                   disabled={!isFormValid}
                   className="flex items-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white rounded-lg transition-colors text-sm"
                 >
@@ -407,6 +435,18 @@ export function ShareDialog() {
           </div>
         </div>
       )}
+
+      <ExportReviewDialog
+        isOpen={showExportReview}
+        format="json"
+        review={exportReview}
+        pendingAction={pendingShareAction ? 'continue' : null}
+        onClose={() => {
+          setShowExportReview(false);
+          setPendingShareAction(null);
+        }}
+        onConfirm={confirmShareAction}
+      />
     </>
   );
 }
