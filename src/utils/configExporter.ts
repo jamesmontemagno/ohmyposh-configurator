@@ -19,6 +19,26 @@ interface CleanedConfig extends Omit<OhMyPoshConfig, 'blocks' | 'tooltips'> {
   tooltips?: CleanedTooltip[];
 }
 
+const ROOT_FIELDS = new Set([
+  '$schema', 'version', 'final_space', 'enable_cursor_positioning', 'shell_integration',
+  'pwd', 'patch_pwsh_bleed', 'async', 'console_title_template', 'terminal_background',
+  'accent_color', 'blocks', 'tooltips', 'tooltips_action', 'transient_prompt', 'valid_line',
+  'error_line', 'secondary_prompt', 'debug_prompt', 'palette', 'palettes', 'cycle', 'var',
+  'maps', 'upgrade', 'iterm_features', 'extends',
+]);
+
+function cloneConfigValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(cloneConfigValue);
+  }
+  if (value && typeof value === 'object' && !(value instanceof Date)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, nestedValue]) => [key, cloneConfigValue(nestedValue)])
+    );
+  }
+  return value;
+}
+
 // Remove internal IDs before export
 function cleanSegment(segment: Segment): CleanedSegment {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -75,7 +95,11 @@ export function cleanConfig(config: OhMyPoshConfig): CleanedConfig {
   } = config;
 
   // Build the cleaned config with explicit ordering
-  const cleanedConfig: Partial<CleanedConfig> = {};
+  const cleanedConfig = Object.fromEntries(
+    Object.entries(config)
+      .filter(([key]) => !ROOT_FIELDS.has(key))
+      .map(([key, value]) => [key, cloneConfigValue(value)])
+  ) as Partial<CleanedConfig>;
 
   // Always add schema (default to official Oh My Posh schema)
   cleanedConfig.$schema = $schema || 'https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/main/themes/schema.json';
@@ -85,28 +109,28 @@ export function cleanConfig(config: OhMyPoshConfig): CleanedConfig {
 
   // Add global settings in a logical order (only if explicitly set)
   if (final_space !== undefined) cleanedConfig.final_space = final_space;
-  if (console_title_template) cleanedConfig.console_title_template = console_title_template;
-  if (terminal_background) cleanedConfig.terminal_background = terminal_background;
-  if (accent_color) cleanedConfig.accent_color = accent_color;
-  if (enable_cursor_positioning) cleanedConfig.enable_cursor_positioning = enable_cursor_positioning;
-  if (shell_integration) cleanedConfig.shell_integration = shell_integration;
-  if (pwd) cleanedConfig.pwd = pwd;
-  if (patch_pwsh_bleed) cleanedConfig.patch_pwsh_bleed = patch_pwsh_bleed;
-  if (asyncPrompt) cleanedConfig.async = asyncPrompt;
+  if (console_title_template !== undefined) cleanedConfig.console_title_template = console_title_template;
+  if (terminal_background !== undefined) cleanedConfig.terminal_background = terminal_background;
+  if (accent_color !== undefined) cleanedConfig.accent_color = accent_color;
+  if (enable_cursor_positioning !== undefined) cleanedConfig.enable_cursor_positioning = enable_cursor_positioning;
+  if (shell_integration !== undefined) cleanedConfig.shell_integration = shell_integration;
+  if (pwd !== undefined) cleanedConfig.pwd = pwd;
+  if (patch_pwsh_bleed !== undefined) cleanedConfig.patch_pwsh_bleed = patch_pwsh_bleed;
+  if (asyncPrompt !== undefined) cleanedConfig.async = asyncPrompt;
 
   // Add blocks (required)
   cleanedConfig.blocks = blocks.map(cleanBlock);
 
   // Add optional prompts and tooltips
-  if (tooltips && tooltips.length > 0) {
+  if (tooltips !== undefined) {
     cleanedConfig.tooltips = tooltips.map(cleanTooltip);
   }
-  if (tooltips_action) cleanedConfig.tooltips_action = tooltips_action;
-  if (transient_prompt) cleanedConfig.transient_prompt = transient_prompt;
-  if (valid_line) cleanedConfig.valid_line = valid_line;
-  if (error_line) cleanedConfig.error_line = error_line;
-  if (secondary_prompt) cleanedConfig.secondary_prompt = secondary_prompt;
-  if (debug_prompt) cleanedConfig.debug_prompt = debug_prompt;
+  if (tooltips_action !== undefined) cleanedConfig.tooltips_action = tooltips_action;
+  if (transient_prompt !== undefined) cleanedConfig.transient_prompt = transient_prompt;
+  if (valid_line !== undefined) cleanedConfig.valid_line = valid_line;
+  if (error_line !== undefined) cleanedConfig.error_line = error_line;
+  if (secondary_prompt !== undefined) cleanedConfig.secondary_prompt = secondary_prompt;
+  if (debug_prompt !== undefined) cleanedConfig.debug_prompt = debug_prompt;
 
   // Add theme customization
   if (palette) cleanedConfig.palette = palette;
@@ -119,8 +143,8 @@ export function cleanConfig(config: OhMyPoshConfig): CleanedConfig {
 
   // Add advanced settings
   if (upgrade) cleanedConfig.upgrade = upgrade;
-  if (iterm_features && iterm_features.length > 0) cleanedConfig.iterm_features = iterm_features;
-  if (extendsConfig) cleanedConfig.extends = extendsConfig;
+  if (iterm_features !== undefined) cleanedConfig.iterm_features = iterm_features;
+  if (extendsConfig !== undefined) cleanedConfig.extends = extendsConfig;
 
   return cleanedConfig as CleanedConfig;
 }

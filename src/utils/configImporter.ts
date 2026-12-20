@@ -3,15 +3,78 @@ import * as toml from '@iarna/toml';
 import type { OhMyPoshConfig, Segment, Tooltip } from '../types/ohmyposh';
 import { generateId } from '../store/configStore';
 
+export interface ImportedConfig {
+  config: OhMyPoshConfig;
+  sourceConfig: Record<string, unknown>;
+}
+
+const ROOT_FIELDS = [
+  '$schema', 'version', 'final_space', 'enable_cursor_positioning', 'shell_integration',
+  'pwd', 'patch_pwsh_bleed', 'async', 'console_title_template', 'terminal_background',
+  'accent_color', 'blocks', 'tooltips', 'tooltips_action', 'transient_prompt', 'valid_line',
+  'error_line', 'secondary_prompt', 'debug_prompt', 'palette', 'palettes', 'cycle', 'var',
+  'maps', 'upgrade', 'iterm_features', 'extends',
+];
+const BLOCK_FIELDS = [
+  'id', 'type', 'alignment', 'newline', 'leading_diamond', 'trailing_diamond', 'overflow',
+  'filler', 'force', 'index', 'segments',
+];
+const SEGMENT_FIELDS = [
+  'id', 'type', 'style', 'foreground', 'foreground_templates', 'background',
+  'background_templates', 'template', 'templates', 'templates_logic', 'powerline_symbol',
+  'leading_diamond', 'trailing_diamond', 'invert_powerline', 'leading_powerline_symbol',
+  'min_width', 'max_width', 'interactive', 'alias', 'include_folders', 'exclude_folders',
+  'options', 'properties', 'cache',
+];
+const TOOLTIP_FIELDS = [...SEGMENT_FIELDS, 'tips'];
+
+function cloneConfigValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(cloneConfigValue);
+  }
+  if (value && typeof value === 'object' && !(value instanceof Date)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, nestedValue]) => [key, cloneConfigValue(nestedValue)])
+    );
+  }
+  return value;
+}
+
+function copyUnknownFields(source: Record<string, unknown>, knownFields: string[]): Record<string, unknown> {
+  const known = new Set(knownFields);
+  return Object.fromEntries(
+    Object.entries(source)
+      .filter(([key]) => !known.has(key))
+      .map(([key, value]) => [key, cloneConfigValue(value)])
+  );
+}
+
+function normalizeOptions(options: unknown, properties: unknown): unknown {
+  if (
+    options && typeof options === 'object' && !Array.isArray(options) &&
+    properties && typeof properties === 'object' && !Array.isArray(properties)
+  ) {
+    return Object.fromEntries([
+      ...Object.entries(properties),
+      ...Object.entries(options),
+    ].map(([key, value]) => [key, cloneConfigValue(value)]));
+  }
+  return cloneConfigValue(options ?? properties);
+}
+
 /**
  * Imports and parses an Oh My Posh configuration file
  * Supports JSON, YAML, and TOML formats
  */
 export function importConfig(content: string, filename: string): OhMyPoshConfig {
+  return importConfigWithSource(content, filename).config;
+}
+
+export function importConfigWithSource(content: string, filename: string): ImportedConfig {
   const extension = filename.split('.').pop()?.toLowerCase();
-  
+
   let parsedConfig: unknown;
-  
+
   try {
     switch (extension) {
       case 'json':
@@ -37,7 +100,14 @@ export function importConfig(content: string, filename: string): OhMyPoshConfig 
   }
 
   // Validate and normalize the config
-  return normalizeConfig(parsedConfig as Record<string, unknown>);
+  return {
+    config: normalizeConfig(parsedConfig as Record<string, unknown>),
+    sourceConfig: cloneConfigValue(parsedConfig) as Record<string, unknown>,
+  };
+}
+
+export function normalizeImportedConfig(config: Record<string, unknown>): OhMyPoshConfig {
+  return normalizeConfig(config);
 }
 
 /**
@@ -77,6 +147,7 @@ function normalizeConfig(config: Record<string, any>): OhMyPoshConfig {
       }
 
       return {
+        ...copyUnknownFields(segment, SEGMENT_FIELDS),
         id: segment.id || generateId(),
         type: segment.type,
         style: segment.style || 'powerline',
@@ -98,13 +169,14 @@ function normalizeConfig(config: Record<string, any>): OhMyPoshConfig {
         alias: segment.alias,
         include_folders: segment.include_folders,
         exclude_folders: segment.exclude_folders,
-        // Support both 'options' (correct) and 'properties' (legacy) for backward compatibility
-        options: segment.options || segment.properties,
+        // Migrate legacy properties while retaining any non-conflicting options.
+        options: normalizeOptions(segment.options, segment.properties),
         cache: segment.cache,
-      };
+      } as Segment;
     });
 
     return {
+      ...copyUnknownFields(block, BLOCK_FIELDS),
       id: block.id || generateId(),
       type: block.type || 'prompt',
       alignment: block.alignment,
@@ -116,7 +188,7 @@ function normalizeConfig(config: Record<string, any>): OhMyPoshConfig {
       force: block.force,
       index: block.index,
       segments: normalizedSegments,
-    };
+    } as OhMyPoshConfig['blocks'][number];
   });
 
   // Normalize tooltips by adding IDs
@@ -127,6 +199,7 @@ function normalizeConfig(config: Record<string, any>): OhMyPoshConfig {
     }
 
     return {
+      ...copyUnknownFields(tooltip, TOOLTIP_FIELDS),
       id: tooltip.id || generateId(),
       type: tooltip.type || 'text',
       style: tooltip.style || 'plain',
@@ -149,13 +222,14 @@ function normalizeConfig(config: Record<string, any>): OhMyPoshConfig {
       alias: tooltip.alias,
       include_folders: tooltip.include_folders,
       exclude_folders: tooltip.exclude_folders,
-      options: tooltip.options || tooltip.properties,
+      options: normalizeOptions(tooltip.options, tooltip.properties),
       cache: tooltip.cache,
-    };
+    } as Tooltip;
   });
 
   // Return normalized config
   return {
+    ...copyUnknownFields(config, ROOT_FIELDS),
     $schema: config.$schema,
     version: config.version,
     final_space: config.final_space,

@@ -8,6 +8,7 @@ export const generateId = (): string => `${Date.now()}-${++idCounter}`;
 
 interface ConfigState {
   config: OhMyPoshConfig;
+  sourceConfig: Record<string, unknown> | null;
   selectedBlockId: string | null;
   selectedSegmentId: string | null;
   selectedTooltipId: string | null;
@@ -19,6 +20,7 @@ interface ConfigState {
 
   // Actions
   setConfig: (config: OhMyPoshConfig) => void;
+  setImportedConfig: (config: OhMyPoshConfig, sourceConfig: Record<string, unknown>) => void;
   resetConfig: () => void;
   updateGlobalConfig: (updates: Partial<OhMyPoshConfig>) => void;
 
@@ -118,6 +120,7 @@ export const useConfigStore = create<ConfigState>()(
   persist(
     (set) => ({
       config: defaultConfig,
+      sourceConfig: null,
       selectedBlockId: null,
       selectedSegmentId: null,
       selectedTooltipId: null,
@@ -127,7 +130,8 @@ export const useConfigStore = create<ConfigState>()(
       previewPaletteName: undefined,
       studioRuntimeEnabled: false,
 
-      setConfig: (config) => set({ config }),
+      setConfig: (config) => set({ config, sourceConfig: null }),
+      setImportedConfig: (config, sourceConfig) => set({ config, sourceConfig }),
 
       resetConfig: () =>
         set({
@@ -142,6 +146,7 @@ export const useConfigStore = create<ConfigState>()(
               })),
             })),
           },
+          sourceConfig: null,
           selectedBlockId: null,
           selectedSegmentId: null,
           selectedTooltipId: null,
@@ -524,6 +529,7 @@ export const useConfigStore = create<ConfigState>()(
       name: 'ohmyposh-config',
       partialize: (state) => ({
         config: state.config,
+        sourceConfig: state.sourceConfig,
         exportFormat: state.exportFormat,
         previewBackground: state.previewBackground,
         previewRenderer: state.previewRenderer,
