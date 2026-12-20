@@ -4,6 +4,21 @@
 
 As of December 30, 2025, the Oh My Posh Configurator has updated its configuration file structure to separate metadata from the actual Oh My Posh configuration. This guide will help you migrate your existing configurations to the new format.
 
+## Review Before Exporting
+
+File, paste, Studio, and theme library imports use the same review rules. The editor keeps the parsed source separate from your edits and preserves unrecognized fields on the theme, blocks, segments, and tooltips. It removes editor IDs, not nested data fields named `id`.
+
+Choose **Review changes** in the export bar to see edits, defaults, and migrations separately. The comparison ignores formatting and object-key order, but keeps array order significant. Unset optional fields do not count as removals. Fields you deliberately delete stay deleted.
+
+The original import stays in this browser with your draft and saved **My Configs** copies. Reopening a saved theme or restoring a draft keeps the comparison, including warnings about converting TOML dates and times or YAML binary data to JSON. Theme exports and **My Configs** backups exclude the original import so they don't include values you deleted. Older saves and imported backups have no original to compare against, but the editor still checks the selected format for data loss.
+
+Legacy segment and tooltip `properties` merge into `options`, including nested settings. If both specify different values for the same key, `options` wins. Review lists the original `properties` path for each value that would be lost.
+
+The configurator parses the proposed JSON, YAML, or TOML output before you copy or download it. Gist and theme submissions always check JSON, regardless of the selected format.
+
+- **Lossy export:** Review lists the affected paths. For example, TOML omits `null` values, so `[1, null, 2]` in `var.items` reports `$.var.items[1]`, not the shifted `2`. Cancel to keep editing or explicitly continue with the reviewed output.
+- **Invalid export:** If the configurator cannot generate and read back a valid file, it blocks the export. For example, the TOML writer cannot encode mixed-type arrays such as `[1, "two"]`. Edit the listed arrays or switch to JSON or YAML.
+
 ## What Changed?
 
 ### Before (Old Format)

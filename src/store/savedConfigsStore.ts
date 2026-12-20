@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { get, set, del, keys } from 'idb-keyval';
 import type { OhMyPoshConfig, SavedConfig, SavedConfigsBundle } from '../types/ohmyposh';
+import { cloneConfigValue } from '../utils/configValues';
+import { restoreTheme, serializeTheme } from './configStorage';
 import { useConfigStore, generateId } from './configStore';
 
 const CONFIGS_STORAGE_KEY = 'ohmyposh-saved-configs';
@@ -12,14 +14,44 @@ const DRAFT_DEBOUNCE_MS = 5000;
 // Track config snapshot for change detection
 let lastConfigSnapshot: string | null = null;
 
-interface DraftData {
+interface EditorSnapshot {
   config: OhMyPoshConfig;
+  sourceConfig?: Record<string, unknown> | null;
+}
+
+type LocalSavedConfig = SavedConfig & EditorSnapshot;
+
+function snapshot({ config, sourceConfig }: EditorSnapshot): EditorSnapshot {
+  return cloneConfigValue({ config, sourceConfig }) as EditorSnapshot;
+}
+
+function sourceFor(config: OhMyPoshConfig) {
+  const editor = useConfigStore.getState();
+  return editor.config === config ? editor.sourceConfig : null;
+}
+
+function restoreEditor(saved: EditorSnapshot) {
+  const { config, sourceConfig } = snapshot(saved);
+  const editor = useConfigStore.getState();
+  if (sourceConfig) editor.setImportedConfig(config, sourceConfig);
+  else editor.setConfig(config);
+}
+
+// A local comparison source can contain values the user has since deleted.
+function withoutSource(config: LocalSavedConfig): SavedConfig {
+  const saved = { ...config };
+  delete saved.sourceConfig;
+  return saved;
+}
+
+interface DraftData extends EditorSnapshot {
   savedAt: string;
 }
 
 interface SavedConfigsState {
-  configs: SavedConfig[];
+  configs: LocalSavedConfig[];
   draftConfig: OhMyPoshConfig | null;
+  draftSourceConfig: Record<string, unknown> | null;
   draftSavedAt: string | null;
   lastLoadedId: string | null;
   isLoading: boolean;
@@ -35,7 +67,7 @@ interface SavedConfigsState {
   renameConfig: (id: string, newName: string) => Promise<void>;
   
   // Draft actions
-  saveDraft: (config: OhMyPoshConfig) => Promise<void>;
+  saveDraft: (config: OhMyPoshConfig, sourceConfig?: EditorSnapshot['sourceConfig']) => Promise<void>;
   clearDraft: () => Promise<void>;
   loadDraft: () => Promise<DraftData | null>;
   restoreDraft: () => void;
@@ -53,13 +85,14 @@ interface SavedConfigsState {
 }
 
 // Helper to persist configs to IndexedDB
-const persistConfigs = async (configs: SavedConfig[]) => {
-  await set(CONFIGS_STORAGE_KEY, configs);
+const persistConfigs = async (configs: LocalSavedConfig[]) => {
+  await set(CONFIGS_STORAGE_KEY, serializeTheme(configs));
 };
 
 export const useSavedConfigsStore = create<SavedConfigsState>((setState, getState) => ({
   configs: [],
   draftConfig: null,
+  draftSourceConfig: null,
   draftSavedAt: null,
   lastLoadedId: null,
   isLoading: true,
@@ -68,10 +101,10 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
   loadFromStorage: async () => {
     setState({ isLoading: true });
     try {
-      const storedConfigs = await get<SavedConfig[]>(CONFIGS_STORAGE_KEY);
+      const storedConfigs = await get<LocalSavedConfig[] | string>(CONFIGS_STORAGE_KEY);
       const storedLastLoadedId = await get<string>(LAST_LOADED_KEY);
       setState({ 
-        configs: storedConfigs || [],
+        configs: storedConfigs ? restoreTheme(storedConfigs) : [],
         lastLoadedId: storedLastLoadedId || null,
         isLoading: false,
       });
@@ -96,14 +129,14 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
       return null;
     }
     
-    const currentConfig = useConfigStore.getState().config;
+    const editor = useConfigStore.getState();
     const now = new Date().toISOString();
     
-    const newConfig: SavedConfig = {
+    const newConfig: LocalSavedConfig = {
       id: generateId(),
       name,
       description,
-      config: JSON.parse(JSON.stringify(currentConfig)), // Deep clone
+      ...snapshot(editor),
       createdAt: now,
       updatedAt: now,
       tags,
@@ -111,6 +144,7 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
     
     const updatedConfigs = [...configs, newConfig];
     await persistConfigs(updatedConfigs);
+    await set(LAST_LOADED_KEY, newConfig.id);
     
     setState({ 
       configs: updatedConfigs,
@@ -119,7 +153,7 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
     });
     
     // Update snapshot to match saved config
-    lastConfigSnapshot = JSON.stringify(currentConfig);
+    lastConfigSnapshot = JSON.stringify(editor.config);
     
     // Clear draft after explicit save
     await getState().clearDraft();
@@ -143,30 +177,25 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
       }
     }
     
-    const updatedConfig: SavedConfig = {
+    const updatedConfig: LocalSavedConfig = {
       ...configs[index],
       ...updates,
+      ...(updates.config && snapshot({ config: updates.config, sourceConfig: sourceFor(updates.config) })),
       updatedAt: new Date().toISOString(),
     };
-    
-    // If config content is being updated, use current config from store
-    if (updates.config) {
-      updatedConfig.config = JSON.parse(JSON.stringify(updates.config));
-    }
     
     const updatedConfigs = [...configs];
     updatedConfigs[index] = updatedConfig;
     
     await persistConfigs(updatedConfigs);
-    setState({ configs: updatedConfigs, hasUnsavedChanges: false });
-    
-    // Update snapshot to match saved config
-    if (updates.config) {
+    setState({ configs: updatedConfigs });
+
+    // Renaming a saved theme must not discard a pending draft of the active import.
+    if (updates.config && id === getState().lastLoadedId) {
+      setState({ hasUnsavedChanges: false });
       lastConfigSnapshot = JSON.stringify(updates.config);
+      await getState().clearDraft();
     }
-    
-    // Clear draft after explicit save
-    await getState().clearDraft();
   },
 
   deleteConfig: async (id) => {
@@ -190,9 +219,7 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
     const config = configs.find(c => c.id === id);
     if (!config) return;
     
-    // Deep clone and set config
-    const loadedConfig = JSON.parse(JSON.stringify(config.config));
-    useConfigStore.getState().setConfig(loadedConfig);
+    restoreEditor(config);
     
     setState({ 
       lastLoadedId: id,
@@ -233,11 +260,11 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
     }
     
     const now = new Date().toISOString();
-    const duplicated: SavedConfig = {
+    const duplicated: LocalSavedConfig = {
       id: generateId(),
       name: newName,
       description: original.description,
-      config: JSON.parse(JSON.stringify(original.config)),
+      ...snapshot(original),
       createdAt: now,
       updatedAt: now,
       tags: original.tags ? [...original.tags] : undefined,
@@ -255,29 +282,33 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
   },
 
   // Draft management
-  saveDraft: async (config) => {
+  saveDraft: async (config, sourceConfig = sourceFor(config)) => {
     const draftData: DraftData = {
-      config: JSON.parse(JSON.stringify(config)),
+      ...snapshot({ config, sourceConfig }),
       savedAt: new Date().toISOString(),
     };
-    await set(DRAFT_STORAGE_KEY, draftData);
+    await set(DRAFT_STORAGE_KEY, serializeTheme(draftData));
     setState({ 
       draftConfig: draftData.config,
+      draftSourceConfig: draftData.sourceConfig ?? null,
       draftSavedAt: draftData.savedAt,
     });
   },
 
   clearDraft: async () => {
+    if (draftTimeout) clearTimeout(draftTimeout);
     await del(DRAFT_STORAGE_KEY);
-    setState({ draftConfig: null, draftSavedAt: null });
+    setState({ draftConfig: null, draftSourceConfig: null, draftSavedAt: null });
   },
 
   loadDraft: async () => {
     try {
-      const draftData = await get<DraftData>(DRAFT_STORAGE_KEY);
+      const stored = await get<DraftData | string>(DRAFT_STORAGE_KEY);
+      const draftData = stored ? restoreTheme(stored) : null;
       if (draftData) {
         setState({ 
           draftConfig: draftData.config,
+          draftSourceConfig: draftData.sourceConfig ?? null,
           draftSavedAt: draftData.savedAt,
         });
       }
@@ -288,10 +319,10 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
   },
 
   restoreDraft: () => {
-    const { draftConfig } = getState();
+    const { draftConfig, draftSourceConfig } = getState();
     if (!draftConfig) return;
     
-    useConfigStore.getState().setConfig(draftConfig);
+    restoreEditor({ config: draftConfig, sourceConfig: draftSourceConfig });
     setState({ hasUnsavedChanges: true });
   },
 
@@ -301,7 +332,7 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
     return {
       version: 1,
       exportedAt: new Date().toISOString(),
-      configs,
+      configs: configs.map(withoutSource),
     };
   },
 
@@ -347,7 +378,7 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
       
       const now = new Date().toISOString();
       newConfigs.push({
-        ...config,
+        ...withoutSource(config),
         id: generateId(), // Generate new ID to avoid conflicts
         createdAt: now,
         updatedAt: now,
@@ -386,9 +417,7 @@ export const useSavedConfigsStore = create<SavedConfigsState>((setState, getStat
       return null;
     }
     
-    // Load the config
-    const loadedConfig = JSON.parse(JSON.stringify(config.config));
-    useConfigStore.getState().setConfig(loadedConfig);
+    restoreEditor(config);
     
     setState({ hasUnsavedChanges: false });
     
@@ -416,11 +445,11 @@ export const setupDraftAutoSave = () => {
     isInitializing = false;
   }, 100);
   
-  return useConfigStore.subscribe((state) => {
+  return useConfigStore.subscribe((state, previous) => {
     const currentConfigStr = JSON.stringify(state.config);
     
     // Check if config actually changed from last snapshot
-    const configChanged = currentConfigStr !== lastConfigSnapshot;
+    const configChanged = currentConfigStr !== lastConfigSnapshot || state.sourceConfig !== previous.sourceConfig;
     
     if (configChanged) {
       // Update snapshot for next comparison
@@ -433,7 +462,7 @@ export const setupDraftAutoSave = () => {
       
       // Set new timeout for draft save
       draftTimeout = setTimeout(() => {
-        useSavedConfigsStore.getState().saveDraft(state.config);
+        useSavedConfigsStore.getState().saveDraft(state.config, state.sourceConfig);
       }, DRAFT_DEBOUNCE_MS);
     }
     

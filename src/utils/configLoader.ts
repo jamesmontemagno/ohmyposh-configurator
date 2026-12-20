@@ -1,5 +1,5 @@
 import type { OhMyPoshConfig } from '../types/ohmyposh';
-import { generateId } from '../store/configStore';
+import { importParsedConfig, type ImportedConfig } from './configImporter';
 
 export interface ConfigMetadata {
   id: string;
@@ -123,21 +123,16 @@ export async function loadConfig(
   category: 'samples' | 'community',
   filename: string
 ): Promise<OhMyPoshConfig | null> {
-  const configFile = await fetchConfigFile(category, filename);
-  if (!configFile) return null;
+  const loaded = await loadConfigWithSource(category, filename);
+  return loaded?.config ?? null;
+}
 
-  // Config file is now a pure Oh My Posh config, just add IDs
-  return {
-    ...configFile,
-    blocks: configFile.blocks.map((block) => ({
-      ...block,
-      id: generateId(),
-      segments: block.segments.map((segment) => ({
-        ...segment,
-        id: generateId(),
-      })),
-    })),
-  } as OhMyPoshConfig;
+export async function loadConfigWithSource(
+  category: 'samples' | 'community',
+  filename: string
+): Promise<ImportedConfig | null> {
+  const configFile = await fetchConfigFile(category, filename);
+  return configFile ? importParsedConfig(configFile) : null;
 }
 
 /**

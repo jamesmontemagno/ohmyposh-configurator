@@ -2,6 +2,14 @@
 
 All notable changes to the Oh My Posh Visual Configurator project will be documented in this file.
 
+## [2026-12-20]
+
+### Fixed
+
+- Preserved imported theme extensions across JSON, YAML, and TOML exports, and added semantic change review with exact-path confirmation when a format cannot retain values.
+- Fixed false removals in theme library reviews. Export review now identifies conflicting legacy options and omitted TOML array entries, and blocks invalid exports without breaking the code preview.
+- Kept export warnings and edits visible after reopening a saved theme or recovering a draft. The original import stays local and is excluded from backups.
+
 ## [2026-08-02]
 
 ### Added

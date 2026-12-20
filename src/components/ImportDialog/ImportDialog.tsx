@@ -3,7 +3,7 @@ import { NerdIcon } from '../NerdIcon';
 import { useConfigStore } from '../../store/configStore';
 import { useSavedConfigsStore } from '../../store/savedConfigsStore';
 import { useAdvancedFeaturesStore } from '../../store/advancedFeaturesStore';
-import { importConfig } from '../../utils/configImporter';
+import { importConfigWithSource } from '../../utils/configImporter';
 
 type ImportMethod = 'file' | 'paste';
 
@@ -22,7 +22,7 @@ export function ImportDialog({ isOpen, onClose, initialMethod = 'file' }: Import
   const [enabledFeatures, setEnabledFeatures] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const timeoutRef = useRef<number | null>(null);
-  const setConfig = useConfigStore((state) => state.setConfig);
+  const setImportedConfig = useConfigStore((state) => state.setImportedConfig);
   const clearLastLoadedId = useSavedConfigsStore((state) => state.clearLastLoadedId);
   const detectAndEnableFeatures = useAdvancedFeaturesStore((state) => state.detectAndEnableFeatures);
 
@@ -46,12 +46,12 @@ export function ImportDialog({ isOpen, onClose, initialMethod = 'file' }: Import
     try {
       setError('');
       const text = await file.text();
-      const importedConfig = importConfig(text, file.name);
-      setConfig(importedConfig);
+      const imported = importConfigWithSource(text, file.name);
+      setImportedConfig(imported.config, imported.sourceConfig);
       clearLastLoadedId(); // No longer working on a saved config
       
       // Auto-detect and enable advanced features
-      const newlyEnabled = detectAndEnableFeatures(importedConfig);
+      const newlyEnabled = detectAndEnableFeatures(imported.config);
       setEnabledFeatures(newlyEnabled);
       
       setSuccess(true);
@@ -80,12 +80,12 @@ export function ImportDialog({ isOpen, onClose, initialMethod = 'file' }: Import
     try {
       setError('');
       const filename = `config.${format}`;
-      const importedConfig = importConfig(pastedConfig, filename);
-      setConfig(importedConfig);
+      const imported = importConfigWithSource(pastedConfig, filename);
+      setImportedConfig(imported.config, imported.sourceConfig);
       clearLastLoadedId(); // No longer working on a saved config
       
       // Auto-detect and enable advanced features
-      const newlyEnabled = detectAndEnableFeatures(importedConfig);
+      const newlyEnabled = detectAndEnableFeatures(imported.config);
       setEnabledFeatures(newlyEnabled);
       
       setSuccess(true);

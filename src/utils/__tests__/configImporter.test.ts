@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { importConfig } from '../configImporter';
+import { importConfig, importConfigWithSource } from '../configImporter';
 
 describe('importConfig', () => {
   describe('JSON parsing', () => {
@@ -266,6 +266,39 @@ blocks:
       const config = importConfig(json, 'config.json');
 
       expect(config.blocks[0].segments[0].options).toEqual({ style: 'folder' });
+    });
+
+    it('preserves unknown root and segment fields without trusting object prototypes', () => {
+      const input = JSON.parse(`{
+        "blocks": [{"type":"prompt","segments":[{"type":"text","custom_segment":{"enabled":true}}]}],
+        "future_theme_setting": {"name":"future"},
+        "__proto__": {"polluted": true}
+      }`) as Record<string, unknown>;
+      const imported = importConfigWithSource(JSON.stringify(input), 'theme.json');
+
+      expect((imported.config as unknown as Record<string, unknown>).future_theme_setting).toEqual({ name: 'future' });
+      expect((imported.config as unknown as Record<string, unknown>).__proto__).toEqual({ polluted: true });
+      expect(Object.getPrototypeOf(imported.config)).toBe(Object.prototype);
+      expect((imported.config.blocks[0].segments[0] as unknown as Record<string, unknown>).custom_segment)
+        .toEqual({ enabled: true });
+      expect(imported.sourceConfig.future_theme_setting).toEqual({ name: 'future' });
+    });
+
+    it('merges legacy properties into options without overwriting current option values', () => {
+      const json = JSON.stringify({
+        blocks: [{
+          type: 'prompt',
+          segments: [{
+            type: 'path',
+            properties: { style: 'folder', custom: true },
+            options: { style: 'full' },
+          }],
+        }],
+      });
+
+      const config = importConfig(json, 'config.json');
+
+      expect(config.blocks[0].segments[0].options).toEqual({ style: 'full', custom: true });
     });
   });
 

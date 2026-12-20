@@ -5,7 +5,7 @@ import { useSavedConfigsStore } from '../../store/savedConfigsStore';
 import { useConfirm } from '../../hooks/useConfirm';
 import { ConfirmDialog } from '../ConfirmDialog';
 import type { ConfigMetadata } from '../../utils/configLoader';
-import { loadAllConfigs, loadConfig } from '../../utils/configLoader';
+import { loadAllConfigs, loadConfigWithSource } from '../../utils/configLoader';
 import type { OfficialTheme } from '../../utils/officialThemeLoader';
 import { loadOfficialThemeManifest, fetchOfficialTheme } from '../../utils/officialThemeLoader';
 import { OfficialThemeCard } from './OfficialThemeCard';
@@ -33,7 +33,7 @@ export function SamplePicker() {
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   
-  const setConfig = useConfigStore((state) => state.setConfig);
+  const setImportedConfig = useConfigStore((state) => state.setImportedConfig);
   const { 
     configs: savedConfigs, 
     lastLoadedId, 
@@ -82,9 +82,9 @@ export function SamplePicker() {
 
   const handleLoadConfig = async (category: TabType, filename: string) => {
     if (category === 'official' || category === 'my-configs') return; // Handled separately
-    const config = await loadConfig(category as 'samples' | 'community', filename);
-    if (config) {
-      setConfig(config);
+    const loaded = await loadConfigWithSource(category as 'samples' | 'community', filename);
+    if (loaded) {
+      setImportedConfig(loaded.config, loaded.sourceConfig);
       clearLastLoadedId(); // No longer working on a saved config
       setIsOpen(false);
     }
@@ -92,9 +92,9 @@ export function SamplePicker() {
 
   const handleLoadOfficialTheme = async (theme: OfficialTheme) => {
     setLoadingTheme(theme.file);
-    const config = await fetchOfficialTheme(theme.file);
-    if (config) {
-      setConfig(config);
+    const loaded = await fetchOfficialTheme(theme.file);
+    if (loaded) {
+      setImportedConfig(loaded.config, loaded.sourceConfig);
       clearLastLoadedId(); // No longer working on a saved config
       setIsOpen(false);
     }

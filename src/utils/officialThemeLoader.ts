@@ -1,6 +1,4 @@
-import yaml from 'js-yaml';
-import type { OhMyPoshConfig } from '../types/ohmyposh';
-import { generateId } from '../store/configStore';
+import { importConfigWithSource, type ImportedConfig } from './configImporter';
 
 /**
  * Represents an official Oh My Posh theme from the repository
@@ -28,8 +26,8 @@ const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-
 // Cache for manifest and theme configs
 let manifestCache: OfficialThemeManifest | null = null;
 let manifestPromise: Promise<OfficialThemeManifest> | null = null;
-const themeConfigCache = new Map<string, OhMyPoshConfig>();
-const themeConfigPromises = new Map<string, Promise<OhMyPoshConfig | null>>();
+const themeConfigCache = new Map<string, ImportedConfig>();
+const themeConfigPromises = new Map<string, Promise<ImportedConfig | null>>();
 
 /**
  * Load the official themes manifest with caching
@@ -64,23 +62,9 @@ export async function loadOfficialThemeManifest(): Promise<OfficialThemeManifest
 }
 
 /**
- * Parse config content based on file extension
- */
-function parseConfigContent(content: string, filename: string): unknown {
-  const extension = filename.split('.').pop()?.toLowerCase();
-  
-  if (extension === 'yaml' || extension === 'yml') {
-    return yaml.load(content);
-  }
-  
-  // Default to JSON
-  return JSON.parse(content);
-}
-
-/**
  * Fetch an official theme config from GitHub and add runtime IDs
  */
-export async function fetchOfficialTheme(filename: string): Promise<OhMyPoshConfig | null> {
+export async function fetchOfficialTheme(filename: string): Promise<ImportedConfig | null> {
   // Check cache first
   if (themeConfigCache.has(filename)) {
     return themeConfigCache.get(filename)!;
@@ -98,36 +82,10 @@ export async function fetchOfficialTheme(filename: string): Promise<OhMyPoshConf
         throw new Error(`Failed to fetch theme: ${filename}`);
       }
       
-      const content = await response.text();
-      const rawConfig = parseConfigContent(content, filename) as Record<string, unknown>;
-      
-      // Add runtime IDs to blocks and segments
-      const config: OhMyPoshConfig = {
-        ...rawConfig,
-        blocks: Array.isArray(rawConfig.blocks) 
-          ? rawConfig.blocks.map((block: Record<string, unknown>) => ({
-              ...block,
-              id: generateId(),
-              segments: Array.isArray(block.segments)
-                ? block.segments.map((segment: Record<string, unknown>) => ({
-                    ...segment,
-                    id: generateId(),
-                  }))
-                : [],
-            }))
-          : [],
-        // Add IDs to tooltips if present
-        tooltips: Array.isArray(rawConfig.tooltips)
-          ? rawConfig.tooltips.map((tooltip: Record<string, unknown>) => ({
-              ...tooltip,
-              id: generateId(),
-            }))
-          : undefined,
-      } as OhMyPoshConfig;
-
-      themeConfigCache.set(filename, config);
+      const loaded = importConfigWithSource(await response.text(), filename);
+      themeConfigCache.set(filename, loaded);
       themeConfigPromises.delete(filename);
-      return config;
+      return loaded;
     } catch (error) {
       console.error(`Error fetching official theme ${filename}:`, error);
       themeConfigPromises.delete(filename);
